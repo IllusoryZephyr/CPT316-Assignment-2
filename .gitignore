@@ -1,0 +1,26 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# SQLite databases
+python-backend/*.db
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Node.js / Node-RED
+node_modules/
+node-red/node_modules/
+package-lock.json
+
+# OS / Editor / Packaging
+.DS_Store
+Thumbs.db
+*.zip
+.vscode/
+.idea/

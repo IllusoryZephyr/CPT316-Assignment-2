@@ -1,0 +1,8 @@
+{
+  "name": "food-redistribution-nodered",
+  "version": "1.0.0",
+  "description": "Node-RED Dashboard 2.0 flows for the Food Redistribution & Expiry Rule Engine",
+  "dependencies": {
+    "@flowfuse/node-red-dashboard": "^1.18.0"
+  }
+}

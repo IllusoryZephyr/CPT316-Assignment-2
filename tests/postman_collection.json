@@ -1,0 +1,206 @@
+{
+  "info": {
+    "name": "Food Redistribution & Expiry Rule Engine",
+    "description": "Postman collection covering the 8 E2E QA scenarios plus health, summary, and recipients endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health Check",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "TC-1: Halal Cooked Safe Urgent -> DONATE",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 201', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "pm.test('Action is DONATE', () => pm.expect(json.action).to.eql('DONATE'));",
+              "pm.test('Matched USM Student Food Bank', () => pm.expect(json.matched_recipient).to.eql('USM Student Food Bank'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"item_name\": \"Halal Chicken Rice\",\n  \"category\": \"cooked\",\n  \"weight_kg\": 4.0,\n  \"hours_to_expiry\": 3.0,\n  \"storage_temp_c\": 4.0,\n  \"halal\": true,\n  \"allergens\": [\"egg\"],\n  \"donor_name\": \"Desasiswa Cafe A\"\n}"
+        },
+        "url": "{{baseUrl}}/api/batches"
+      }
+    },
+    {
+      "name": "TC-2: Nasi Lemak with Peanuts -> Backtrack to Penang Soup Kitchen",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 201', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "pm.test('Action is DONATE', () => pm.expect(json.action).to.eql('DONATE'));",
+              "pm.test('Backtracked to Penang Soup Kitchen', () => pm.expect(json.matched_recipient).to.eql('Penang Soup Kitchen'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"item_name\": \"Nasi Lemak\",\n  \"category\": \"cooked\",\n  \"weight_kg\": 4.5,\n  \"hours_to_expiry\": 3.0,\n  \"storage_temp_c\": 5.0,\n  \"halal\": true,\n  \"allergens\": [\"peanuts\", \"egg\"],\n  \"donor_name\": \"Desasiswa Cafe A\"\n}"
+        },
+        "url": "{{baseUrl}}/api/batches"
+      }
+    },
+    {
+      "name": "TC-3: Cooked Food at 25C -> COMPOST",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 201', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "pm.test('Action is COMPOST', () => pm.expect(json.action).to.eql('COMPOST'));",
+              "pm.test('Priority is HIGH', () => pm.expect(json.priority).to.eql('HIGH'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"item_name\": \"Room-Temp Bihun Goreng\",\n  \"category\": \"cooked\",\n  \"weight_kg\": 3.5,\n  \"hours_to_expiry\": 4.0,\n  \"storage_temp_c\": 25.0,\n  \"halal\": true,\n  \"allergens\": [],\n  \"donor_name\": \"Cafe B\"\n}"
+        },
+        "url": "{{baseUrl}}/api/batches"
+      }
+    },
+    {
+      "name": "TC-4: Expired Packaged Food -> DISCARD",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 201', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "pm.test('Action is DISCARD', () => pm.expect(json.action).to.eql('DISCARD'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"item_name\": \"Expired Canned Tuna\",\n  \"category\": \"packaged\",\n  \"weight_kg\": 2.0,\n  \"hours_to_expiry\": -2.0,\n  \"storage_temp_c\": 24.0,\n  \"halal\": true,\n  \"allergens\": [\"fish\"],\n  \"donor_name\": \"Mini Market\"\n}"
+        },
+        "url": "{{baseUrl}}/api/batches"
+      }
+    },
+    {
+      "name": "TC-5: Safe Food Exceeding Capacity (50kg) -> DISCOUNT",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 201', () => pm.response.to.have.status(201));",
+              "const json = pm.response.json();",
+              "pm.test('Action is DISCOUNT', () => pm.expect(json.action).to.eql('DISCOUNT'));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"item_name\": \"Bulk Banquet Fried Rice\",\n  \"category\": \"cooked\",\n  \"weight_kg\": 50.0,\n  \"hours_to_expiry\": 3.0,\n  \"storage_temp_c\": 4.0,\n  \"halal\": true,\n  \"allergens\": [],\n  \"donor_name\": \"USM Banquet Hall\"\n}"
+        },
+        "url": "{{baseUrl}}/api/batches"
+      }
+    },
+    {
+      "name": "TC-6: Simulate 1 Hour Passed",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"hours\": 1.0\n}"
+        },
+        "url": "{{baseUrl}}/api/simulate-time"
+      }
+    },
+    {
+      "name": "TC-7: Invalid Negative Weight -> 422",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 422', () => pm.response.to.have.status(422));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"item_name\": \"Invalid Batch\",\n  \"category\": \"cooked\",\n  \"weight_kg\": -3.0,\n  \"hours_to_expiry\": 2.0,\n  \"storage_temp_c\": 4.0,\n  \"halal\": true,\n  \"allergens\": [],\n  \"donor_name\": \"Cafe A\"\n}"
+        },
+        "url": "{{baseUrl}}/api/batches"
+      }
+    },
+    {
+      "name": "Get Waste Summary",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/summary"
+      }
+    },
+    {
+      "name": "Get Expiring Batches (<=4h)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/batches/expiring?hours=4"
+      }
+    },
+    {
+      "name": "Get Recipients",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/recipients"
+      }
+    }
+  ]
+}
