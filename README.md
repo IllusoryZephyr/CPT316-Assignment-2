@@ -64,9 +64,8 @@ Start all three services (SWI-Prolog `:8080`, FastAPI `:8000`, Node-RED `:1880`)
 ```powershell
 .\start.ps1
 ```
-Optional flags:
+Optional flag:
 - `.\start.ps1 -Seed` — starts everything and seeds the 10 demo food batches.
-- `.\start.ps1 -Seed -OpenBrowser` — also opens `http://localhost:1880/dashboard`.
 
 Stop all three services with one command:
 ```powershell

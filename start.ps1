@@ -1,6 +1,5 @@
 param(
-    [switch]$Seed,
-    [switch]$OpenBrowser
+    [switch]$Seed
 )
 
 $ErrorActionPreference = "Stop"
@@ -175,7 +174,3 @@ if ($nodeRedPath) {
 Write-Host "Logs folder       : .logs\"
 Write-Host "Stop everything   : .\stop.ps1"
 Write-Host ""
-
-if ($OpenBrowser -and $nodeRedReady) {
-    Start-Process "http://localhost:1880/dashboard"
-}
