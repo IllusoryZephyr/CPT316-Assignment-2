@@ -24,3 +24,7 @@ Thumbs.db
 *.zip
 .vscode/
 .idea/
+
+# Runtime logs & PID tracking
+.logs/
+.pids.json
