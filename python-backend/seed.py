@@ -20,7 +20,7 @@ if str(_CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(_CURRENT_DIR))
 
 from database import DatabaseManager
-from models import DecisionRecord, FoodBatchCreate, create_food_batch
+from models import DecisionResponse, FoodBatch, FoodBatchCreate, create_food_batch
 from services import RuleEngineClient, RuleEngineUnavailableError
 
 
@@ -219,11 +219,6 @@ DEMO_BATCHES = [
 
 
 def seed_database(offline: bool = False) -> None:
-    db = DatabaseManager()
-    db.init_db()
-    db.clear_all_data()
-    db.seed_recipients()
-
     client = RuleEngineClient()
     prolog_online = False
     if not offline:
@@ -232,48 +227,35 @@ def seed_database(offline: bool = False) -> None:
             prolog_online = True
         except RuleEngineUnavailableError:
             print(
-                "[WARNING] SWI-Prolog server (http://localhost:8080) is offline. "
+                f"[WARNING] SWI-Prolog server ({client.base_url}) is offline. "
                 "Using deterministic fallback decisions for seeding."
             )
 
+    evaluated_batches: list[tuple[FoodBatch, DecisionResponse]] = []
     for entry in DEMO_BATCHES:
         validated = FoodBatchCreate(**entry["payload"])
-        batch = create_food_batch(
-            item_name=validated.item_name,
-            category=validated.category,
-            weight_kg=validated.weight_kg,
-            hours_to_expiry=validated.hours_to_expiry,
-            storage_temp_c=validated.storage_temp_c,
-            halal=validated.halal,
-            allergens=validated.allergens,
-            donor_name=validated.donor_name,
-            status=entry["status"],
-        )
+        batch = create_food_batch(**validated.model_dump(), status=entry["status"])
 
         if prolog_online:
-            decision_data = client.evaluate(batch)
+            decision = client.evaluate(batch)
         else:
             act, prio, recip, reason = entry["fallback"]
-            decision_data = {
-                "action": act,
-                "priority": prio,
-                "matched_recipient": recip,
-                "reason": reason,
-            }
-
-        batch_id = db.insert_batch(batch)
-        db.insert_decision(
-            DecisionRecord(
-                batch_id=batch_id,
-                action=decision_data["action"],
-                priority=decision_data["priority"],
-                matched_recipient=decision_data["matched_recipient"],
-                reason=decision_data["reason"],
+            decision = DecisionResponse(
+                action=act,
+                priority=prio,
+                matched_recipient=recip,
+                reason=reason,
             )
-        )
+        evaluated_batches.append((batch, decision))
+
+    db = DatabaseManager()
+    db.init_db()
+    batch_ids = db.replace_evaluated_batches(evaluated_batches)
+
+    for batch_id, (batch, decision) in zip(batch_ids, evaluated_batches):
         print(
             f"Seeded #{batch_id:02d} | {batch.item_name:<28} | "
-            f"{decision_data['action']:<8} | {decision_data['matched_recipient']}"
+            f"{decision.action:<8} | {decision.matched_recipient}"
         )
 
     print(f"\nDone! Seeded {len(DEMO_BATCHES)} batches into {db.db_path}")

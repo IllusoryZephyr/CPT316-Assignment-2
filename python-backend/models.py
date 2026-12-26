@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
@@ -47,7 +48,7 @@ class FoodBatch(ABC):
         self._halal = bool(halal)
         self._allergens = [a.strip().lower() for a in allergens if a.strip()]
         self._donor_name = donor_name.strip()
-        self._status = status.strip().upper()
+        self.status = status
         self._created_at = created_at or datetime.now(timezone.utc).isoformat()
 
     @property
@@ -107,7 +108,8 @@ class FoodBatch(ABC):
 
     def advance_time(self, hours: float) -> float:
         """Decrement remaining shelf life as simulated time passes."""
-        self._hours_to_expiry = round(self._hours_to_expiry - float(hours), 2)
+        remaining = Decimal(str(self._hours_to_expiry)) - Decimal(str(hours))
+        self._hours_to_expiry = float(remaining)
         return self._hours_to_expiry
 
     @abstractmethod
@@ -119,13 +121,13 @@ class FoodBatch(ABC):
         return {
             "item_name": self._item_name,
             "category": self._category,
-            "weight_kg": round(self._weight_kg, 2),
-            "hours_to_expiry": round(self._hours_to_expiry, 2),
-            "storage_temp_c": round(self._storage_temp_c, 2),
+            "weight_kg": self._weight_kg,
+            "hours_to_expiry": self._hours_to_expiry,
+            "storage_temp_c": self._storage_temp_c,
             "halal": self._halal,
             "allergens": list(self._allergens),
             "donor_name": self._donor_name,
-            "risk_score": round(self.calculate_risk_score(), 2),
+            "risk_score": self.calculate_risk_score(),
         }
 
     def to_dict(self) -> dict:

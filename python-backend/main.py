@@ -16,12 +16,13 @@ _CURRENT_DIR = Path(__file__).resolve().parent
 if str(_CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(_CURRENT_DIR))
 
-from database import DatabaseManager
+from database import BatchChangedError, DatabaseManager
 from models import FoodBatchCreate, SimulateTimeRequest, StatusUpdateRequest
 from services import (
     BatchNotFoundError,
     FoodManagementService,
     RuleEngineClient,
+    RuleEngineResponseError,
     RuleEngineUnavailableError,
 )
 
@@ -72,6 +73,22 @@ async def batch_not_found_handler(_request: Request, exc: BatchNotFoundError):
             "error_code": "BATCH_NOT_FOUND",
             "detail": str(exc),
         },
+    )
+
+
+@app.exception_handler(RuleEngineResponseError)
+async def prolog_response_handler(_request: Request, exc: RuleEngineResponseError):
+    return JSONResponse(
+        status_code=502,
+        content={"error_code": "PROLOG_INVALID_RESPONSE", "detail": str(exc)},
+    )
+
+
+@app.exception_handler(BatchChangedError)
+async def batch_changed_handler(_request: Request, exc: BatchChangedError):
+    return JSONResponse(
+        status_code=409,
+        content={"error_code": "BATCH_CHANGED", "detail": str(exc)},
     )
 
 

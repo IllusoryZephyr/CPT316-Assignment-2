@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from models import DecisionRecord, FoodBatch
+from models import DecisionRecord, DecisionResponse, FoodBatch
 
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "food_redistribution.db"
@@ -22,6 +23,10 @@ DEFAULT_RECIPIENTS = [
     ("Desasiswa Dry Pantry", True, False, 30.0, []),
     ("USM Campus Compost Centre", False, False, 100.0, []),
 ]
+
+
+class BatchChangedError(Exception):
+    """Raised when a batch changes while its rule evaluation is in progress."""
 
 
 class DatabaseManager:
@@ -40,7 +45,7 @@ class DatabaseManager:
 
     def init_db(self) -> None:
         """Create tables if they do not exist and seed default recipients."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS food_batches (
@@ -84,7 +89,7 @@ class DatabaseManager:
 
     def seed_recipients(self) -> None:
         """Insert default recipients/facilities idempotently."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             for name, needs_halal, has_cold, max_cap, blocked in DEFAULT_RECIPIENTS:
                 conn.execute(
                     """
@@ -96,74 +101,105 @@ class DatabaseManager:
                 )
 
     def clear_all_data(self) -> None:
-        """Remove all food_batches and decisions (used by seed.py before demo)."""
-        with self._connect() as conn:
-            conn.execute("DELETE FROM decisions;")
-            conn.execute("DELETE FROM food_batches;")
-            conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('food_batches', 'decisions');")
-
-    def insert_batch(self, batch: FoodBatch) -> int:
-        now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO food_batches
-                    (item_name, category, weight_kg, hours_to_expiry, storage_temp_c,
-                     halal, allergens_json, donor_name, risk_score, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    batch.item_name,
-                    batch.category,
-                    batch.weight_kg,
-                    batch.hours_to_expiry,
-                    batch.storage_temp_c,
-                    int(batch.halal),
-                    json.dumps(batch.allergens),
-                    batch.donor_name,
-                    batch.calculate_risk_score(),
-                    batch.status,
-                    batch.created_at,
-                    now,
-                ),
-            )
-            batch_id = int(cur.lastrowid)
-            batch.batch_id = batch_id
-            return batch_id
-
-    def insert_decision(self, decision: DecisionRecord) -> int:
-        d = decision.to_dict()
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO decisions
-                    (batch_id, action, priority, matched_recipient, reason, evaluated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    d["batch_id"],
-                    d["action"],
-                    d["priority"],
-                    d["matched_recipient"],
-                    d["reason"],
-                    d["evaluated_at"],
-                ),
-            )
-            return int(cur.lastrowid)
+        """Remove all food_batches and decisions."""
+        with closing(self._connect()) as conn, conn:
+            self._clear_batch_data(conn)
 
     @staticmethod
-    def _row_to_batch_dict(row: sqlite3.Row) -> dict:
-        return {
+    def _clear_batch_data(conn: sqlite3.Connection) -> None:
+        conn.execute("DELETE FROM decisions;")
+        conn.execute("DELETE FROM food_batches;")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('food_batches', 'decisions');")
+
+    def insert_batch(self, batch: FoodBatch) -> int:
+        with closing(self._connect()) as conn, conn:
+            batch_id = self._insert_batch(conn, batch)
+        batch.batch_id = batch_id
+        return batch_id
+
+    @staticmethod
+    def _insert_batch(conn: sqlite3.Connection, batch: FoodBatch) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
+            """
+            INSERT INTO food_batches
+                (item_name, category, weight_kg, hours_to_expiry, storage_temp_c,
+                 halal, allergens_json, donor_name, risk_score, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                batch.item_name,
+                batch.category,
+                batch.weight_kg,
+                batch.hours_to_expiry,
+                batch.storage_temp_c,
+                int(batch.halal),
+                json.dumps(batch.allergens),
+                batch.donor_name,
+                batch.calculate_risk_score(),
+                batch.status,
+                batch.created_at,
+                now,
+            ),
+        )
+        return int(cur.lastrowid)
+
+    def insert_decision(self, decision: DecisionRecord) -> int:
+        with closing(self._connect()) as conn, conn:
+            return self._insert_decision(conn, decision)
+
+    @staticmethod
+    def _insert_decision(conn: sqlite3.Connection, decision: DecisionRecord) -> int:
+        d = decision.to_dict()
+        cur = conn.execute(
+            """
+            INSERT INTO decisions
+                (batch_id, action, priority, matched_recipient, reason, evaluated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                d["batch_id"],
+                d["action"],
+                d["priority"],
+                d["matched_recipient"],
+                d["reason"],
+                d["evaluated_at"],
+            ),
+        )
+        return int(cur.lastrowid)
+
+    def insert_evaluated_batch(self, batch: FoodBatch, decision: DecisionResponse) -> int:
+        with closing(self._connect()) as conn, conn:
+            batch_id = self._insert_batch_with_decision(conn, batch, decision)
+        batch.batch_id = batch_id
+        return batch_id
+
+    def _insert_batch_with_decision(
+        self, conn: sqlite3.Connection, batch: FoodBatch, decision: DecisionResponse
+    ) -> int:
+        batch_id = self._insert_batch(conn, batch)
+        self._insert_decision(conn, DecisionRecord(batch_id=batch_id, **decision.model_dump()))
+        return batch_id
+
+    def replace_evaluated_batches(self, batches: list[tuple[FoodBatch, DecisionResponse]]) -> list[int]:
+        """Replace the demo batches and their decisions as a single transaction."""
+        with closing(self._connect()) as conn, conn:
+            self._clear_batch_data(conn)
+            return [self._insert_batch_with_decision(conn, batch, decision) for batch, decision in batches]
+
+    @staticmethod
+    def _row_to_batch_dict(row: sqlite3.Row, *, for_display: bool = True) -> dict:
+        batch = {
             "id": row["id"],
             "item_name": row["item_name"],
             "category": row["category"],
-            "weight_kg": round(float(row["weight_kg"]), 2),
-            "hours_to_expiry": round(float(row["hours_to_expiry"]), 2),
-            "storage_temp_c": round(float(row["storage_temp_c"]), 2),
+            "weight_kg": float(row["weight_kg"]),
+            "hours_to_expiry": float(row["hours_to_expiry"]),
+            "storage_temp_c": float(row["storage_temp_c"]),
             "halal": bool(row["halal"]),
             "allergens": json.loads(row["allergens_json"]),
             "donor_name": row["donor_name"],
-            "risk_score": round(float(row["risk_score"]), 2),
+            "risk_score": float(row["risk_score"]),
             "status": row["status"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -173,8 +209,14 @@ class DatabaseManager:
             "reason": row["reason"],
             "evaluated_at": row["evaluated_at"],
         }
+        if for_display:
+            for field in ("weight_kg", "hours_to_expiry", "storage_temp_c", "risk_score"):
+                batch[field] = round(batch[field], 2)
+        return batch
 
-    def get_all_batches_with_latest_decision(self, status: Optional[str] = None) -> list[dict]:
+    def get_all_batches_with_latest_decision(
+        self, status: Optional[str] = None, *, for_display: bool = True
+    ) -> list[dict]:
         query = """
             SELECT
                 b.*,
@@ -198,12 +240,12 @@ class DatabaseManager:
             params = (status.strip().upper(),)
         query += " ORDER BY b.id DESC"
 
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(query, params).fetchall()
-            return [self._row_to_batch_dict(r) for r in rows]
+            return [self._row_to_batch_dict(r, for_display=for_display) for r in rows]
 
-    def get_batch_by_id(self, batch_id: int) -> Optional[dict]:
-        with self._connect() as conn:
+    def get_batch_by_id(self, batch_id: int, *, for_display: bool = True) -> Optional[dict]:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 """
                 SELECT
@@ -227,7 +269,7 @@ class DatabaseManager:
             ).fetchone()
             if row is None:
                 return None
-            result = self._row_to_batch_dict(row)
+            result = self._row_to_batch_dict(row, for_display=for_display)
             history_rows = conn.execute(
                 "SELECT * FROM decisions WHERE batch_id = ? ORDER BY id DESC",
                 (batch_id,),
@@ -236,7 +278,7 @@ class DatabaseManager:
             return result
 
     def get_expiring_batches(self, within_hours: float = 4.0) -> list[dict]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT
@@ -264,7 +306,7 @@ class DatabaseManager:
 
     def update_batch_status(self, batch_id: int, status: str) -> bool:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 "UPDATE food_batches SET status = ?, updated_at = ? WHERE id = ?",
                 (status.strip().upper(), now, batch_id),
@@ -275,22 +317,54 @@ class DatabaseManager:
         self, batch_id: int, hours_to_expiry: float, risk_score: float
     ) -> bool:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 """
                 UPDATE food_batches
                 SET hours_to_expiry = ?, risk_score = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (round(hours_to_expiry, 2), round(risk_score, 2), now, batch_id),
+                (hours_to_expiry, risk_score, now, batch_id),
             )
             return cur.rowcount > 0
+
+    def apply_evaluations(
+        self, evaluations: list[tuple[FoodBatch, str, DecisionResponse]]
+    ) -> None:
+        """Save staged evaluations only if their batches still match the original versions."""
+        if not evaluations:
+            return
+
+        now = datetime.now(timezone.utc).isoformat()
+        with closing(self._connect()) as conn, conn:
+            for batch, expected_updated_at, decision in evaluations:
+                batch_id = batch.batch_id
+                if batch_id is None:
+                    raise ValueError("Cannot update a batch without an ID.")
+                updated = conn.execute(
+                    """
+                    UPDATE food_batches
+                    SET hours_to_expiry = ?, risk_score = ?, updated_at = ?
+                    WHERE id = ? AND updated_at = ? AND status = ?
+                    """,
+                    (
+                        batch.hours_to_expiry,
+                        batch.calculate_risk_score(),
+                        now,
+                        batch_id,
+                        expected_updated_at,
+                        batch.status,
+                    ),
+                )
+                if updated.rowcount != 1:
+                    raise BatchChangedError(f"Food batch #{batch_id} changed during evaluation. Please retry.")
+                self._insert_decision(conn, DecisionRecord(batch_id=batch_id, **decision.model_dump()))
 
     def get_waste_summary(self) -> dict:
         actions = ("DONATE", "DISCOUNT", "COMPOST", "DISCARD")
         by_action = {a: {"action": a, "weight_kg": 0.0, "count": 0} for a in actions}
 
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT
@@ -328,10 +402,10 @@ class DatabaseManager:
         total_batches = 0
         for row in rows:
             act = row["action"]
-            kg = round(float(row["total_kg"]), 2)
+            kg = float(row["total_kg"])
             cnt = int(row["batch_count"])
             if act in by_action:
-                by_action[act]["weight_kg"] = kg
+                by_action[act]["weight_kg"] = round(kg, 2)
                 by_action[act]["count"] = cnt
             total_kg += kg
             total_batches += cnt
@@ -345,7 +419,7 @@ class DatabaseManager:
         }
 
     def get_recipients_with_load(self) -> list[dict]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT
