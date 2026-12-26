@@ -86,7 +86,11 @@ handle_evaluate(Request) :-
         (
             http_read_json_dict(Request, Dict),
             extract_food_term(Dict, FoodTerm),
-            decide_action(FoodTerm, Action, Priority, MatchedRecipient, Reason),
+            ( get_dict(recipients, Dict, RawRecipients), is_list(RawRecipients) ->
+                maplist(extract_recipient_term, RawRecipients, RecipientTerms),
+                decide_action(FoodTerm, RecipientTerms, Action, Priority, MatchedRecipient, Reason)
+            ;   decide_action(FoodTerm, Action, Priority, MatchedRecipient, Reason)
+            ),
             reply_json_dict(_{
                 action: Action,
                 priority: Priority,
@@ -142,3 +146,19 @@ normalize_bool("true", true) :- !.
 normalize_bool("false", false) :- !.
 normalize_bool(1, true) :- !.
 normalize_bool(0, false) :- !.
+
+%% extract_recipient_term(+Dict, -RecipientTerm) is det.
+%
+%  Preserves recipient Name capitalization as an atom while normalizing
+%  booleans, capacity float, and lowercase allergen atoms.
+extract_recipient_term(Dict, recipient(Name, NeedsHalal, HasCold, MaxCap, Blocked)) :-
+    get_required_key(Dict, name, RawName),
+    atom_string(Name, RawName),
+    get_required_key(Dict, needs_halal, RawHalal),
+    normalize_bool(RawHalal, NeedsHalal),
+    get_required_key(Dict, has_cold_storage, RawCold),
+    normalize_bool(RawCold, HasCold),
+    get_required_key(Dict, max_capacity_kg, RawCap),
+    to_float(RawCap, MaxCap),
+    ( get_dict(blocked_allergens, Dict, RawBlocked) -> true ; RawBlocked = [] ),
+    maplist(normalize_atom, RawBlocked, Blocked).

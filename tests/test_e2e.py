@@ -9,13 +9,14 @@ Usage:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 import httpx
 
-BASE_URL = "http://127.0.0.1:8000"
-PROLOG_URL = "http://127.0.0.1:8080"
+BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:8000")
+PROLOG_URL = os.environ.get("E2E_PROLOG_URL", "http://127.0.0.1:8080")
 
 # Allow importing backend modules for Test Case 8 (graceful offline Prolog verification)
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -187,6 +188,51 @@ def run_tests() -> int:
         for act in ("DONATE", "DISCOUNT", "COMPOST", "DISCARD"):
             assert act in summary["by_action"], summary
 
+        # TC-9: Dynamic Recipient CRUD (Add -> Match -> Edit -> Skip -> Delete)
+        rec_create = client.post(
+            "/api/recipients",
+            json={
+                "name": "Penang Bulk Relief",
+                "needs_halal": True,
+                "has_cold_storage": True,
+                "max_capacity_kg": 60.0,
+                "blocked_allergens": [],
+                "recipient_type": "CHARITY",
+            },
+        )
+        assert rec_create.status_code == 201, rec_create.text
+        rec_id = rec_create.json()["id"]
+
+        try:
+            # 50kg safe cooked food now matches Penang Bulk Relief instead of DISCOUNT
+            tc9_match = client.post("/api/batches", json=tc5_payload)
+            assert tc9_match.status_code == 201, tc9_match.text
+            d9_match = tc9_match.json()
+            assert d9_match["action"] == "DONATE", d9_match
+            assert d9_match["matched_recipient"] == "Penang Bulk Relief", d9_match
+
+            # Update Penang Bulk Relief to block peanuts
+            rec_patch = client.patch(
+                f"/api/recipients/{rec_id}",
+                json={"blocked_allergens": ["peanuts"]},
+            )
+            assert rec_patch.status_code == 200, rec_patch.text
+            assert rec_patch.json()["blocked_allergens"] == ["peanuts"]
+
+            # 50kg cooked food WITH peanuts now skips Penang Bulk Relief -> DISCOUNT
+            tc9_skip_payload = dict(tc5_payload, allergens=["peanuts"])
+            tc9_skip = client.post("/api/batches", json=tc9_skip_payload)
+            assert tc9_skip.status_code == 201, tc9_skip.text
+            d9_skip = tc9_skip.json()
+            assert d9_skip["action"] == "DISCOUNT", d9_skip
+        finally:
+            rec_del = client.delete(f"/api/recipients/{rec_id}")
+            assert rec_del.status_code == 200, rec_del.text
+            rec_gone = client.get(f"/api/recipients/{rec_id}")
+            assert rec_gone.status_code == 404, rec_gone.text
+
+        results.append(("TC-9", "Dynamic recipient CRUD + Prolog", "DONATE -> Edit -> DISCOUNT -> Delete", "All 4 CRUD stages -> PASS"))
+
     # TC-8: Prolog server unavailable -> graceful 503 PROLOG_UNAVAILABLE error
     from fastapi.testclient import TestClient
     import main as backend_main
@@ -208,7 +254,7 @@ def run_tests() -> int:
         backend_main.service = original_service
 
     # Print formatted Test Results table
-    print("\n=== END-TO-END TEST RESULTS (8/8 PASSED) ===")
+    print(f"\n=== END-TO-END TEST RESULTS ({len(results)}/{len(results)} PASSED) ===")
     print(f"{'ID':<6} | {'Scenario':<36} | {'Expected':<28} | {'Actual Result'}")
     print("-" * 105)
     for tc_id, scenario, expected, actual in results:

@@ -250,23 +250,31 @@ class Recipient:
         has_cold_storage: bool,
         max_capacity_kg: float,
         blocked_allergens: list[str],
+        recipient_type: str = "CHARITY",
         recipient_id: Optional[int] = None,
     ) -> None:
         self._id = recipient_id
-        self._name = name
+        self._name = name.strip()
         self._needs_halal = bool(needs_halal)
         self._has_cold_storage = bool(has_cold_storage)
         self._max_capacity_kg = float(max_capacity_kg)
-        self._blocked_allergens = [a.strip().lower() for a in blocked_allergens]
+        self._blocked_allergens = [a.strip().lower() for a in blocked_allergens if a.strip()]
+        self._recipient_type = recipient_type.strip().upper()
 
-    def to_dict(self) -> dict:
+    def to_prolog_dict(self) -> dict:
         return {
-            "id": self._id,
             "name": self._name,
             "needs_halal": self._needs_halal,
             "has_cold_storage": self._has_cold_storage,
             "max_capacity_kg": self._max_capacity_kg,
             "blocked_allergens": list(self._blocked_allergens),
+        }
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self._id,
+            **self.to_prolog_dict(),
+            "recipient_type": self._recipient_type,
         }
 
 
@@ -366,3 +374,79 @@ class DecisionResponse(BaseModel):
     priority: Literal["HIGH", "MEDIUM", "LOW"]
     matched_recipient: str
     reason: str
+
+
+def _normalize_allergens_input(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [item.strip().lower() for item in value.split(",") if item.strip()]
+    if isinstance(value, list):
+        return [str(item).strip().lower() for item in value if str(item).strip()]
+    raise ValueError("blocked_allergens must be a list of strings or comma-separated string.")
+
+
+class RecipientCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    needs_halal: bool = True
+    has_cold_storage: bool = True
+    max_capacity_kg: float = Field(..., gt=0, le=10000)
+    blocked_allergens: list[str] = Field(default_factory=list)
+    recipient_type: Literal["CHARITY", "COMPOST"] = "CHARITY"
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("Recipient name cannot be blank.")
+            return stripped
+        return value
+
+    @field_validator("blocked_allergens", mode="before")
+    @classmethod
+    def _norm_blocked(cls, value: object) -> list[str]:
+        return _normalize_allergens_input(value)
+
+    @field_validator("recipient_type", mode="before")
+    @classmethod
+    def _upper_type(cls, value: str) -> str:
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value
+
+
+class RecipientUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    needs_halal: Optional[bool] = None
+    has_cold_storage: Optional[bool] = None
+    max_capacity_kg: Optional[float] = Field(default=None, gt=0, le=10000)
+    blocked_allergens: Optional[list[str]] = None
+    recipient_type: Optional[Literal["CHARITY", "COMPOST"]] = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("Recipient name cannot be blank.")
+            return stripped
+        return value
+
+    @field_validator("blocked_allergens", mode="before")
+    @classmethod
+    def _norm_blocked(cls, value: object) -> Optional[list[str]]:
+        if value is None:
+            return None
+        return _normalize_allergens_input(value)
+
+    @field_validator("recipient_type", mode="before")
+    @classmethod
+    def _upper_type(cls, value: Optional[str]) -> Optional[str]:
+        if isinstance(value, str):
+            return value.strip().upper()
+        return value

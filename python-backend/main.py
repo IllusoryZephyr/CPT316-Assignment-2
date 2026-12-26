@@ -16,11 +16,18 @@ _CURRENT_DIR = Path(__file__).resolve().parent
 if str(_CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(_CURRENT_DIR))
 
-from database import BatchChangedError, DatabaseManager
-from models import FoodBatchCreate, SimulateTimeRequest, StatusUpdateRequest
+from database import BatchChangedError, DatabaseManager, DuplicateRecipientError
+from models import (
+    FoodBatchCreate,
+    RecipientCreate,
+    RecipientUpdate,
+    SimulateTimeRequest,
+    StatusUpdateRequest,
+)
 from services import (
     BatchNotFoundError,
     FoodManagementService,
+    RecipientNotFoundError,
     RuleEngineClient,
     RuleEngineResponseError,
     RuleEngineUnavailableError,
@@ -92,6 +99,22 @@ async def batch_changed_handler(_request: Request, exc: BatchChangedError):
     )
 
 
+@app.exception_handler(RecipientNotFoundError)
+async def recipient_not_found_handler(_request: Request, exc: RecipientNotFoundError):
+    return JSONResponse(
+        status_code=404,
+        content={"error_code": "RECIPIENT_NOT_FOUND", "detail": str(exc)},
+    )
+
+
+@app.exception_handler(DuplicateRecipientError)
+async def duplicate_recipient_handler(_request: Request, exc: DuplicateRecipientError):
+    return JSONResponse(
+        status_code=409,
+        content={"error_code": "DUPLICATE_RECIPIENT", "detail": str(exc)},
+    )
+
+
 @app.get("/health")
 def health_check():
     prolog_status = "ok"
@@ -151,3 +174,24 @@ def get_summary():
 @app.get("/api/recipients")
 def list_recipients():
     return {"recipients": service.list_recipients()}
+
+
+@app.get("/api/recipients/{recipient_id}")
+def get_recipient(recipient_id: int):
+    return service.get_recipient(recipient_id)
+
+
+@app.post("/api/recipients", status_code=201)
+def create_recipient(payload: RecipientCreate):
+    return service.create_recipient(payload)
+
+
+@app.put("/api/recipients/{recipient_id}")
+@app.patch("/api/recipients/{recipient_id}")
+def update_recipient(recipient_id: int, payload: RecipientUpdate):
+    return service.update_recipient(recipient_id, payload)
+
+
+@app.delete("/api/recipients/{recipient_id}")
+def delete_recipient(recipient_id: int):
+    return service.delete_recipient(recipient_id)

@@ -219,6 +219,10 @@ DEMO_BATCHES = [
 
 
 def seed_database(offline: bool = False) -> None:
+    db = DatabaseManager()
+    db.init_db()
+    charity_recipients = db.get_charity_recipients_for_prolog()
+
     client = RuleEngineClient()
     prolog_online = False
     if not offline:
@@ -237,7 +241,7 @@ def seed_database(offline: bool = False) -> None:
         batch = create_food_batch(**validated.model_dump(), status=entry["status"])
 
         if prolog_online:
-            decision = client.evaluate(batch)
+            decision = client.evaluate(batch, recipients=charity_recipients)
         else:
             act, prio, recip, reason = entry["fallback"]
             decision = DecisionResponse(
@@ -248,8 +252,6 @@ def seed_database(offline: bool = False) -> None:
             )
         evaluated_batches.append((batch, decision))
 
-    db = DatabaseManager()
-    db.init_db()
     batch_ids = db.replace_evaluated_batches(evaluated_batches)
 
     for batch_id, (batch, decision) in zip(batch_ids, evaluated_batches):

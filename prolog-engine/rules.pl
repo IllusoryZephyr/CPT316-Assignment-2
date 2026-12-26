@@ -3,7 +3,9 @@
     unsafe_reason/4,
     compostable/1,
     eligible_recipient/5,
-    decide_action/5
+    eligible_recipient/6,
+    decide_action/5,
+    decide_action/6
 ]).
 
 :- use_module(recipients).
@@ -74,16 +76,30 @@ cold_storage_compatible(Category, true) :-
 cold_storage_compatible(Category, _) :-
     \+ requires_cold_storage(Category).
 
-%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, -RecipientName) is nondet.
-%
-%  Unifies with each recipient satisfying halal, cold-storage,
-%  capacity, and allergen-exclusion constraints.
-eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientName) :-
-    recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens),
+%% recipient_matches(+Category, +WeightKg, +Halal, +Allergens, +RecipientTerm) is semidet.
+recipient_matches(Category, WeightKg, Halal, Allergens,
+                  recipient(_Name, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)) :-
     halal_compatible(NeedsHalal, Halal),
     cold_storage_compatible(Category, HasColdStorage),
     WeightKg =< MaxCapacityKg,
     \+ (member(Allergen, Allergens), member(Allergen, BlockedAllergens)).
+
+%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, -RecipientName) is nondet.
+%
+%  Unifies with each static recipient/5 fact satisfying halal, cold-storage,
+%  capacity, and allergen-exclusion constraints.
+eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientName) :-
+    recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens),
+    recipient_matches(Category, WeightKg, Halal, Allergens,
+        recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)).
+
+%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, +RecipientList, -RecipientName) is nondet.
+%
+%  Unifies with each recipient term in RecipientList satisfying all constraints.
+eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName) :-
+    member(recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens), RecipientList),
+    recipient_matches(Category, WeightKg, Halal, Allergens,
+        recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)).
 
 %% urgent_expiry(+Category, +Hours) is semidet.
 urgent_expiry(Category, Hours) :-
@@ -91,6 +107,17 @@ urgent_expiry(Category, Hours) :-
     Hours =< MaxHours.
 
 %% decide_action(+FoodTerm, -Action, -Priority, -MatchedRecipient, -Reason) is det.
+%
+%  Evaluates FoodTerm against the static recipient/5 facts in recipients.pl.
+decide_action(FoodTerm, Action, Priority, MatchedRecipient, Reason) :-
+    findall(
+        recipient(Name, NeedsHalal, HasCold, MaxCap, Blocked),
+        recipient(Name, NeedsHalal, HasCold, MaxCap, Blocked),
+        DefaultRecipients
+    ),
+    decide_action(FoodTerm, DefaultRecipients, Action, Priority, MatchedRecipient, Reason).
+
+%% decide_action(+FoodTerm, +RecipientList, -Action, -Priority, -MatchedRecipient, -Reason) is det.
 %
 %  FoodTerm = food(Category, WeightKg, Hours, Temp, Halal, Allergens, RiskScore).
 %  Priority order:
@@ -102,7 +129,7 @@ urgent_expiry(Category, Hours) :-
 
 % 1. Unsafe + Compostable -> COMPOST
 decide_action(food(Category, _WeightKg, Hours, Temp, _Halal, _Allergens, _RiskScore),
-              'COMPOST', 'HIGH', CompostSite, Reason) :-
+              _RecipientList, 'COMPOST', 'HIGH', CompostSite, Reason) :-
     unsafe_food(Category, Hours, Temp),
     compostable(Category), !,
     compost_facility(CompostSite, _),
@@ -111,7 +138,7 @@ decide_action(food(Category, _WeightKg, Hours, Temp, _Halal, _Allergens, _RiskSc
 
 % 2. Unsafe + Non-compostable -> DISCARD
 decide_action(food(Category, _WeightKg, Hours, Temp, _Halal, _Allergens, _RiskScore),
-              'DISCARD', 'HIGH', 'None', Reason) :-
+              _RecipientList, 'DISCARD', 'HIGH', 'None', Reason) :-
     unsafe_food(Category, Hours, Temp),
     \+ compostable(Category), !,
     unsafe_reason(Category, Hours, Temp, UnsafeMsg),
@@ -119,9 +146,9 @@ decide_action(food(Category, _WeightKg, Hours, Temp, _Halal, _Allergens, _RiskSc
 
 % 3. Safe + Urgent + Eligible Recipient -> DONATE
 decide_action(food(Category, WeightKg, Hours, _Temp, Halal, Allergens, _RiskScore),
-              'DONATE', 'HIGH', RecipientName, Reason) :-
+              RecipientList, 'DONATE', 'HIGH', RecipientName, Reason) :-
     urgent_expiry(Category, Hours),
-    eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientName), !,
+    eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName), !,
     urgent_window(Category, WindowH),
     format(string(Reason),
         'Safe ~w food within ~1fh window (~1fh left); matches halal, cold-storage, capacity, and allergen requirements for ~w.',
@@ -129,7 +156,7 @@ decide_action(food(Category, WeightKg, Hours, _Temp, Halal, Allergens, _RiskScor
 
 % 4. Safe + Urgent + No Eligible Recipient -> DISCOUNT (MEDIUM)
 decide_action(food(Category, WeightKg, Hours, _Temp, _Halal, _Allergens, _RiskScore),
-              'DISCOUNT', 'MEDIUM', 'Campus Discount Corner', Reason) :-
+              _RecipientList, 'DISCOUNT', 'MEDIUM', 'Campus Discount Corner', Reason) :-
     urgent_expiry(Category, Hours), !,
     format(string(Reason),
         'Safe ~w food (~1f kg, ~1fh left), but no charity matched all halal/cold-storage/capacity/allergen constraints; marked down for quick sale.',
@@ -137,7 +164,7 @@ decide_action(food(Category, WeightKg, Hours, _Temp, _Halal, _Allergens, _RiskSc
 
 % 5. Safe + Long Shelf Life -> DISCOUNT (LOW)
 decide_action(food(Category, _WeightKg, Hours, _Temp, _Halal, _Allergens, RiskScore),
-              'DISCOUNT', 'LOW', 'Campus Discount Corner', Reason) :-
+              _RecipientList, 'DISCOUNT', 'LOW', 'Campus Discount Corner', Reason) :-
     format(string(Reason),
         'Safe ~w food with ample shelf life (~1fh remaining, risk score ~1f); offered at Campus Discount Corner.',
         [Category, Hours, RiskScore]).

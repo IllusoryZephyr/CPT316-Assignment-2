@@ -16,17 +16,21 @@ from models import DecisionRecord, DecisionResponse, FoodBatch
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "food_redistribution.db"
 
 DEFAULT_RECIPIENTS = [
-    ("USM Student Food Bank", True, True, 15.0, ["peanuts", "tree_nuts"]),
-    ("Penang Soup Kitchen", True, True, 20.0, ["shellfish"]),
-    ("Komtar Community Shelter", False, True, 25.0, ["shellfish", "pork"]),
-    ("Sunshine Elderly Home", True, True, 12.0, ["peanuts", "dairy"]),
-    ("Desasiswa Dry Pantry", True, False, 30.0, []),
-    ("USM Campus Compost Centre", False, False, 100.0, []),
+    ("USM Student Food Bank", True, True, 15.0, ["peanuts", "tree_nuts"], "CHARITY"),
+    ("Penang Soup Kitchen", True, True, 20.0, ["shellfish"], "CHARITY"),
+    ("Komtar Community Shelter", False, True, 25.0, ["shellfish", "pork"], "CHARITY"),
+    ("Sunshine Elderly Home", True, True, 12.0, ["peanuts", "dairy"], "CHARITY"),
+    ("Desasiswa Dry Pantry", True, False, 30.0, [], "CHARITY"),
+    ("USM Campus Compost Centre", False, False, 100.0, [], "COMPOST"),
 ]
 
 
 class BatchChangedError(Exception):
     """Raised when a batch changes while its rule evaluation is in progress."""
+
+
+class DuplicateRecipientError(Exception):
+    """Raised when inserting or renaming a recipient collides with an existing name."""
 
 
 class DatabaseManager:
@@ -81,23 +85,35 @@ class DatabaseManager:
                     needs_halal INTEGER NOT NULL,
                     has_cold_storage INTEGER NOT NULL,
                     max_capacity_kg REAL NOT NULL,
-                    blocked_allergens_json TEXT NOT NULL DEFAULT '[]'
+                    blocked_allergens_json TEXT NOT NULL DEFAULT '[]',
+                    recipient_type TEXT NOT NULL DEFAULT 'CHARITY'
                 );
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(recipients);").fetchall()
+            }
+            if "recipient_type" not in cols:
+                conn.execute(
+                    "ALTER TABLE recipients ADD COLUMN recipient_type TEXT NOT NULL DEFAULT 'CHARITY';"
+                )
+                conn.execute(
+                    "UPDATE recipients SET recipient_type = 'COMPOST' WHERE name = 'USM Campus Compost Centre';"
+                )
         self.seed_recipients()
 
     def seed_recipients(self) -> None:
         """Insert default recipients/facilities idempotently."""
         with closing(self._connect()) as conn, conn:
-            for name, needs_halal, has_cold, max_cap, blocked in DEFAULT_RECIPIENTS:
+            for name, needs_halal, has_cold, max_cap, blocked, rec_type in DEFAULT_RECIPIENTS:
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO recipients
-                        (name, needs_halal, has_cold_storage, max_capacity_kg, blocked_allergens_json)
-                    VALUES (?, ?, ?, ?, ?)
+                        (name, needs_halal, has_cold_storage, max_capacity_kg, blocked_allergens_json, recipient_type)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (name, int(needs_halal), int(has_cold), max_cap, json.dumps(blocked)),
+                    (name, int(needs_halal), int(has_cold), max_cap, json.dumps(blocked), rec_type),
                 )
 
     def clear_all_data(self) -> None:
@@ -451,7 +467,139 @@ class DatabaseManager:
                     "has_cold_storage": bool(row["has_cold_storage"]),
                     "max_capacity_kg": float(row["max_capacity_kg"]),
                     "blocked_allergens": json.loads(row["blocked_allergens_json"]),
+                    "recipient_type": row["recipient_type"],
                     "current_assigned_kg": round(float(row["current_assigned_kg"]), 2),
                 }
                 for row in rows
             ]
+
+    def get_recipient_by_id(self, recipient_id: int) -> Optional[dict]:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    r.*,
+                    COALESCE(SUM(
+                        CASE WHEN b.status = 'PENDING' AND d.matched_recipient = r.name
+                        THEN b.weight_kg ELSE 0 END
+                    ), 0.0) AS current_assigned_kg
+                FROM recipients r
+                LEFT JOIN decisions d
+                    ON d.matched_recipient = r.name
+                    AND d.id = (
+                        SELECT d2.id FROM decisions d2
+                        WHERE d2.batch_id = d.batch_id
+                        ORDER BY d2.id DESC
+                        LIMIT 1
+                    )
+                LEFT JOIN food_batches b ON b.id = d.batch_id
+                WHERE r.id = ?
+                GROUP BY r.id
+                """,
+                (recipient_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "id": row["id"],
+                "name": row["name"],
+                "needs_halal": bool(row["needs_halal"]),
+                "has_cold_storage": bool(row["has_cold_storage"]),
+                "max_capacity_kg": float(row["max_capacity_kg"]),
+                "blocked_allergens": json.loads(row["blocked_allergens_json"]),
+                "recipient_type": row["recipient_type"],
+                "current_assigned_kg": round(float(row["current_assigned_kg"]), 2),
+            }
+
+    def get_charity_recipients_for_prolog(self) -> list[dict]:
+        """Return human-donation charities (excluding COMPOST facilities) for Prolog."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT name, needs_halal, has_cold_storage, max_capacity_kg, blocked_allergens_json
+                FROM recipients
+                WHERE recipient_type = 'CHARITY'
+                ORDER BY id ASC
+                """
+            ).fetchall()
+            return [
+                {
+                    "name": row["name"],
+                    "needs_halal": bool(row["needs_halal"]),
+                    "has_cold_storage": bool(row["has_cold_storage"]),
+                    "max_capacity_kg": float(row["max_capacity_kg"]),
+                    "blocked_allergens": json.loads(row["blocked_allergens_json"]),
+                }
+                for row in rows
+            ]
+
+    def insert_recipient(
+        self,
+        name: str,
+        needs_halal: bool,
+        has_cold_storage: bool,
+        max_capacity_kg: float,
+        blocked_allergens: list[str],
+        recipient_type: str = "CHARITY",
+    ) -> int:
+        try:
+            with closing(self._connect()) as conn, conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO recipients
+                        (name, needs_halal, has_cold_storage, max_capacity_kg, blocked_allergens_json, recipient_type)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        name.strip(),
+                        int(needs_halal),
+                        int(has_cold_storage),
+                        float(max_capacity_kg),
+                        json.dumps(blocked_allergens),
+                        recipient_type.strip().upper(),
+                    ),
+                )
+                return int(cur.lastrowid)
+        except sqlite3.IntegrityError as exc:
+            raise DuplicateRecipientError(f"Recipient '{name}' already exists.") from exc
+
+    def update_recipient(self, recipient_id: int, updates: dict) -> bool:
+        if not updates:
+            return self.get_recipient_by_id(recipient_id) is not None
+
+        column_map = {
+            "name": ("name", lambda v: v.strip()),
+            "needs_halal": ("needs_halal", int),
+            "has_cold_storage": ("has_cold_storage", int),
+            "max_capacity_kg": ("max_capacity_kg", float),
+            "blocked_allergens": ("blocked_allergens_json", json.dumps),
+            "recipient_type": ("recipient_type", lambda v: v.strip().upper()),
+        }
+        set_clauses: list[str] = []
+        values: list[object] = []
+        for field, raw_val in updates.items():
+            if field in column_map:
+                col, transform = column_map[field]
+                set_clauses.append(f"{col} = ?")
+                values.append(transform(raw_val))
+
+        if not set_clauses:
+            return self.get_recipient_by_id(recipient_id) is not None
+
+        values.append(recipient_id)
+        try:
+            with closing(self._connect()) as conn, conn:
+                cur = conn.execute(
+                    f"UPDATE recipients SET {', '.join(set_clauses)} WHERE id = ?",
+                    tuple(values),
+                )
+                return cur.rowcount > 0
+        except sqlite3.IntegrityError as exc:
+            raise DuplicateRecipientError(
+                f"Recipient '{updates.get('name', '')}' already exists."
+            ) from exc
+
+    def delete_recipient(self, recipient_id: int) -> bool:
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute("DELETE FROM recipients WHERE id = ?", (recipient_id,))
+            return cur.rowcount > 0

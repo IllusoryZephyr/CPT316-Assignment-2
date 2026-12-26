@@ -43,7 +43,7 @@ This document locks down the shared interfaces, ports, JSON payloads, SQLite sch
 
 ### 2.2 Python → SWI-Prolog (`POST /evaluate`)
 
-Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) computed polymorphically by Python's `FoodBatch` subclass:
+Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) computed polymorphically by Python's `FoodBatch` subclass, and an optional `recipients` array (human-donation `CHARITY` recipients loaded from SQLite; when omitted, Prolog falls back to static `recipients.pl` facts):
 
 ```json
 {
@@ -55,7 +55,16 @@ Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) compute
   "halal": true,
   "allergens": ["peanuts", "egg"],
   "donor_name": "Desasiswa Cafe A",
-  "risk_score": 65.0
+  "risk_score": 65.0,
+  "recipients": [
+    {
+      "name": "USM Student Food Bank",
+      "needs_halal": true,
+      "has_cold_storage": true,
+      "max_capacity_kg": 15.0,
+      "blocked_allergens": ["peanuts", "tree_nuts"]
+    }
+  ]
 }
 ```
 
@@ -92,6 +101,10 @@ Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) compute
 | `POST` | `/api/simulate-time` | Decrement `hours_to_expiry` across active batches & re-evaluate | `200 OK` |
 | `GET` | `/api/summary` | Aggregate total `weight_kg` and count by action for charts | `200 OK` |
 | `GET` | `/api/recipients` | List configured recipients/facilities and current assigned load | `200 OK` |
+| `GET` | `/api/recipients/{id}` | Get single recipient with current assigned load | `200 OK` |
+| `POST` | `/api/recipients` | Add a new recipient (`CHARITY` or `COMPOST`) | `201 Created` |
+| `PUT` / `PATCH` | `/api/recipients/{id}` | Update recipient name, halal/cold-storage flags, capacity, or allergens | `200 OK` |
+| `DELETE` | `/api/recipients/{id}` | Remove a recipient | `200 OK` |
 
 ---
 
@@ -116,7 +129,7 @@ Core exported predicates:
 
 1. **`food_batches`**: `id`, `item_name`, `category`, `weight_kg`, `hours_to_expiry`, `storage_temp_c`, `halal`, `allergens_json`, `donor_name`, `risk_score`, `status`, `created_at`, `updated_at`
 2. **`decisions`**: `id`, `batch_id` (FK), `action`, `priority`, `matched_recipient`, `reason`, `evaluated_at`
-3. **`recipients`**: `id`, `name`, `needs_halal`, `has_cold_storage`, `max_capacity_kg`, `blocked_allergens_json`
+3. **`recipients`**: `id`, `name`, `needs_halal`, `has_cold_storage`, `max_capacity_kg`, `blocked_allergens_json`, `recipient_type`
 
 ---
 

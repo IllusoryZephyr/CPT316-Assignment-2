@@ -14,6 +14,8 @@ from models import (
     DecisionResponse,
     FoodBatch,
     FoodBatchCreate,
+    RecipientCreate,
+    RecipientUpdate,
     create_food_batch,
 )
 
@@ -31,6 +33,10 @@ class RuleEngineResponseError(Exception):
 
 class BatchNotFoundError(Exception):
     """Raised when a requested food batch ID does not exist."""
+
+
+class RecipientNotFoundError(Exception):
+    """Raised when a requested recipient ID does not exist."""
 
 
 class RuleEngineClient:
@@ -55,13 +61,19 @@ class RuleEngineClient:
             ) from exc
 
     def evaluate(
-        self, batch: FoodBatch, client: Optional[httpx.Client] = None
+        self,
+        batch: FoodBatch,
+        recipients: Optional[list[dict]] = None,
+        client: Optional[httpx.Client] = None,
     ) -> DecisionResponse:
         url = f"{self.base_url}/evaluate"
+        payload = batch.to_prolog_payload()
+        if recipients is not None:
+            payload["recipients"] = recipients
         try:
             client_context = httpx.Client(timeout=self.timeout) if client is None else nullcontext(client)
             with client_context as http_client:
-                resp = http_client.post(url, json=batch.to_prolog_payload(), timeout=self.timeout)
+                resp = http_client.post(url, json=payload, timeout=self.timeout)
         except httpx.RequestError as exc:
             raise RuleEngineUnavailableError(
                 f"SWI-Prolog rule engine at {url} is unreachable. "
@@ -118,7 +130,8 @@ class FoodManagementService:
 
     def create_and_evaluate_batch(self, payload: FoodBatchCreate) -> dict:
         batch = create_food_batch(**payload.model_dump())
-        decision = self.rule_client.evaluate(batch)
+        recipients = self.db.get_charity_recipients_for_prolog()
+        decision = self.rule_client.evaluate(batch, recipients=recipients)
         batch_id = self.db.insert_evaluated_batch(batch, decision)
         return self.get_batch(batch_id)
 
@@ -143,7 +156,8 @@ class FoodManagementService:
     def re_evaluate_batch(self, batch_id: int) -> dict:
         existing = self.get_batch(batch_id, for_display=False)
         batch = self._row_to_domain_batch(existing)
-        decision = self.rule_client.evaluate(batch)
+        recipients = self.db.get_charity_recipients_for_prolog()
+        decision = self.rule_client.evaluate(batch, recipients=recipients)
         self.db.apply_evaluations([(batch, existing["updated_at"], decision)])
         return self.get_batch(batch_id)
 
@@ -152,6 +166,7 @@ class FoodManagementService:
         pending_rows = self.db.get_all_batches_with_latest_decision(
             status="PENDING", for_display=False
         )
+        recipients = self.db.get_charity_recipients_for_prolog()
         evaluations: list[tuple[FoodBatch, str, DecisionResponse]] = []
         transitions: list[dict] = []
         urgent_alerts: list[dict] = []
@@ -161,7 +176,9 @@ class FoodManagementService:
                 previous_action = row.get("action")
                 batch = self._row_to_domain_batch(row)
                 new_hours = round(batch.advance_time(hours), 2)
-                decision = self.rule_client.evaluate(batch, client=http_client)
+                decision = self.rule_client.evaluate(
+                    batch, recipients=recipients, client=http_client
+                )
                 evaluations.append((batch, row["updated_at"], decision))
 
                 if previous_action != decision.action:
@@ -201,3 +218,25 @@ class FoodManagementService:
 
     def list_recipients(self) -> list[dict]:
         return self.db.get_recipients_with_load()
+
+    def get_recipient(self, recipient_id: int) -> dict:
+        recipient = self.db.get_recipient_by_id(recipient_id)
+        if recipient is None:
+            raise RecipientNotFoundError(f"Recipient #{recipient_id} not found.")
+        return recipient
+
+    def create_recipient(self, payload: RecipientCreate) -> dict:
+        recipient_id = self.db.insert_recipient(**payload.model_dump())
+        return self.get_recipient(recipient_id)
+
+    def update_recipient(self, recipient_id: int, payload: RecipientUpdate) -> dict:
+        updates = payload.model_dump(exclude_unset=True)
+        updated = self.db.update_recipient(recipient_id, updates)
+        if not updated:
+            raise RecipientNotFoundError(f"Recipient #{recipient_id} not found.")
+        return self.get_recipient(recipient_id)
+
+    def delete_recipient(self, recipient_id: int) -> dict:
+        existing = self.get_recipient(recipient_id)
+        self.db.delete_recipient(recipient_id)
+        return {"deleted": True, "id": recipient_id, "name": existing["name"]}

@@ -91,4 +91,21 @@ test(cold_storage_constraint_excludes_dry_pantry_for_cooked) :-
     assertion(Action2 == 'DISCOUNT'),
     assertion(Priority2 == 'MEDIUM').
 
+test(custom_recipient_list_matches_high_capacity_charity) :-
+    CustomRecipients = [
+        recipient('Penang Bulk Relief', true, true, 60.0, [])
+    ],
+    decide_action(food(cooked, 50.0, 3.0, 4.0, true, [], 60.0),
+                  CustomRecipients, Action, Priority, Recipient, _Reason),
+    assertion(Action == 'DONATE'),
+    assertion(Priority == 'HIGH'),
+    assertion(Recipient == 'Penang Bulk Relief').
+
+test(empty_recipient_list_falls_back_to_discount) :-
+    decide_action(food(cooked, 4.0, 3.0, 4.0, true, [], 55.0),
+                  [], Action, Priority, Recipient, _Reason),
+    assertion(Action == 'DISCOUNT'),
+    assertion(Priority == 'MEDIUM'),
+    assertion(Recipient == 'Campus Discount Corner').
+
 :- end_tests(food_rules).
