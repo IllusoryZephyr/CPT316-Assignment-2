@@ -1,5 +1,5 @@
 :- module(recipients, [
-    recipient/5,
+    default_recipients/1,
     compost_facility/2,
     max_safe_temp/2,
     min_hot_hold_temp/2,
@@ -7,28 +7,30 @@
     urgent_window/2
 ]).
 
-/** <module> Domain Facts for Recipients & Food Safety Thresholds
+/** <module> Food Safety Thresholds & Reference Recipients
 
-Declarative knowledge base encoding human-donation recipients,
-composting facilities, category temperature thresholds, and urgent
-redistribution windows.
+Declarative thresholds for food safety, compostability, and urgent
+redistribution windows. Live recipient records are stored in SQLite
+and passed by Python on each /evaluate request; default_recipients/1
+is provided for standalone plunit testing.
 */
 
-%% recipient(+Name, +NeedsHalal, +HasColdStorage, +MaxCapacityKg, +BlockedAllergens) is nondet.
+%% default_recipients(-RecipientList) is det.
 %
-%  Human-donation charities and food banks in priority order.
-%  Prolog backtracking automatically skips ineligible recipients
-%  (e.g., allergen clash, missing cold storage, or exceeded capacity).
-recipient('USM Student Food Bank',    true,  true,  15.0, [peanuts, tree_nuts]).
-recipient('Penang Soup Kitchen',      true,  true,  20.0, [shellfish]).
-recipient('Komtar Community Shelter', false, true,  25.0, [shellfish, pork]).
-recipient('Sunshine Elderly Home',    true,  true,  12.0, [peanuts, dairy]).
-recipient('Desasiswa Dry Pantry',     true,  false, 30.0, []).
+%  Reference list of recipient(Name, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)
+%  used by unit tests.
+default_recipients([
+    recipient('USM Student Food Bank',    true,  true,  15.0, [peanuts, tree_nuts]),
+    recipient('Penang Soup Kitchen',      true,  true,  20.0, [shellfish]),
+    recipient('Komtar Community Shelter', false, true,  25.0, [shellfish, pork]),
+    recipient('Sunshine Elderly Home',    true,  true,  12.0, [peanuts, dairy]),
+    recipient('Desasiswa Dry Pantry',     true,  false, 30.0, [])
+]).
 
 %% compost_facility(+Name, +MaxCapacityKg) is det.
 %
-%  Kept separate from recipient/5 so compost centres are never
-%  selected as human-donation targets.
+%  Kept separate from human-donation charities so compost centres are
+%  never selected as DONATE targets.
 compost_facility('USM Campus Compost Centre', 100.0).
 
 %% max_safe_temp(+Category, -MaxTempC) is semidet.

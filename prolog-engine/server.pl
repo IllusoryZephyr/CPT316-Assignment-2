@@ -11,13 +11,11 @@
 :- use_module(library(http/http_cors)).
 :- use_module(library(http/http_header)).
 :- use_module(rules).
-:- use_module(recipients).
 
 :- set_setting(http:cors, [*]).
 
-:- http_handler(root(health),     handle_health,     [method(get)]).
-:- http_handler(root(recipients), handle_recipients, [method(get)]).
-:- http_handler(root(evaluate),   handle_evaluate,   [method(post), method(options)]).
+:- http_handler(root(health),   handle_health,   [method(get)]).
+:- http_handler(root(evaluate), handle_evaluate, [method(post), method(options)]).
 
 :- initialization(main, main).
 
@@ -55,25 +53,6 @@ handle_health(Request) :-
         port: 8080
     }).
 
-%% handle_recipients(+Request) is det.
-handle_recipients(Request) :-
-    cors_enable(Request, [methods([get])]),
-    findall(
-        _{
-            name: Name,
-            needs_halal: NeedsHalal,
-            has_cold_storage: HasCold,
-            max_capacity_kg: MaxCap,
-            blocked_allergens: BlockedStrings
-        },
-        (
-            recipient(Name, NeedsHalal, HasCold, MaxCap, BlockedAtoms),
-            maplist(atom_string, BlockedAtoms, BlockedStrings)
-        ),
-        RecipientList
-    ),
-    reply_json_dict(_{recipients: RecipientList}).
-
 %% handle_evaluate(+Request) is det.
 handle_evaluate(Request) :-
     memberchk(method(options), Request), !,
@@ -86,11 +65,10 @@ handle_evaluate(Request) :-
         (
             http_read_json_dict(Request, Dict),
             extract_food_term(Dict, FoodTerm),
-            ( get_dict(recipients, Dict, RawRecipients), is_list(RawRecipients) ->
-                maplist(extract_recipient_term, RawRecipients, RecipientTerms),
-                decide_action(FoodTerm, RecipientTerms, Action, Priority, MatchedRecipient, Reason)
-            ;   decide_action(FoodTerm, Action, Priority, MatchedRecipient, Reason)
-            ),
+            get_required_key(Dict, recipients, RawRecipients),
+            ( is_list(RawRecipients) -> true ; throw(error(invalid_field(recipients), _)) ),
+            maplist(extract_recipient_term, RawRecipients, RecipientTerms),
+            decide_action(FoodTerm, RecipientTerms, Action, Priority, MatchedRecipient, Reason),
             reply_json_dict(_{
                 action: Action,
                 priority: Priority,

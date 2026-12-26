@@ -2,9 +2,7 @@
     unsafe_food/3,
     unsafe_reason/4,
     compostable/1,
-    eligible_recipient/5,
     eligible_recipient/6,
-    decide_action/5,
     decide_action/6
 ]).
 
@@ -76,46 +74,21 @@ cold_storage_compatible(Category, true) :-
 cold_storage_compatible(Category, _) :-
     \+ requires_cold_storage(Category).
 
-%% recipient_matches(+Category, +WeightKg, +Halal, +Allergens, +RecipientTerm) is semidet.
-recipient_matches(Category, WeightKg, Halal, Allergens,
-                  recipient(_Name, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)) :-
+%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, +RecipientList, -RecipientName) is nondet.
+%
+%  Unifies with each recipient in RecipientList satisfying halal,
+%  cold-storage, capacity, and allergen-exclusion constraints.
+eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName) :-
+    member(recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens), RecipientList),
     halal_compatible(NeedsHalal, Halal),
     cold_storage_compatible(Category, HasColdStorage),
     WeightKg =< MaxCapacityKg,
     \+ (member(Allergen, Allergens), member(Allergen, BlockedAllergens)).
 
-%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, -RecipientName) is nondet.
-%
-%  Unifies with each static recipient/5 fact satisfying halal, cold-storage,
-%  capacity, and allergen-exclusion constraints.
-eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientName) :-
-    recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens),
-    recipient_matches(Category, WeightKg, Halal, Allergens,
-        recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)).
-
-%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, +RecipientList, -RecipientName) is nondet.
-%
-%  Unifies with each recipient term in RecipientList satisfying all constraints.
-eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName) :-
-    member(recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens), RecipientList),
-    recipient_matches(Category, WeightKg, Halal, Allergens,
-        recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)).
-
 %% urgent_expiry(+Category, +Hours) is semidet.
 urgent_expiry(Category, Hours) :-
     urgent_window(Category, MaxHours),
     Hours =< MaxHours.
-
-%% decide_action(+FoodTerm, -Action, -Priority, -MatchedRecipient, -Reason) is det.
-%
-%  Evaluates FoodTerm against the static recipient/5 facts in recipients.pl.
-decide_action(FoodTerm, Action, Priority, MatchedRecipient, Reason) :-
-    findall(
-        recipient(Name, NeedsHalal, HasCold, MaxCap, Blocked),
-        recipient(Name, NeedsHalal, HasCold, MaxCap, Blocked),
-        DefaultRecipients
-    ),
-    decide_action(FoodTerm, DefaultRecipients, Action, Priority, MatchedRecipient, Reason).
 
 %% decide_action(+FoodTerm, +RecipientList, -Action, -Priority, -MatchedRecipient, -Reason) is det.
 %

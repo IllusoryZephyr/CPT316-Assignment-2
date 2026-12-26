@@ -90,17 +90,6 @@ class DatabaseManager:
                 );
                 """
             )
-            cols = {
-                row["name"]
-                for row in conn.execute("PRAGMA table_info(recipients);").fetchall()
-            }
-            if "recipient_type" not in cols:
-                conn.execute(
-                    "ALTER TABLE recipients ADD COLUMN recipient_type TEXT NOT NULL DEFAULT 'CHARITY';"
-                )
-                conn.execute(
-                    "UPDATE recipients SET recipient_type = 'COMPOST' WHERE name = 'USM Campus Compost Centre';"
-                )
         self.seed_recipients()
 
     def seed_recipients(self) -> None:

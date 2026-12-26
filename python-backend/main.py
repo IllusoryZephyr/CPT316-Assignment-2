@@ -186,7 +186,6 @@ def create_recipient(payload: RecipientCreate):
     return service.create_recipient(payload)
 
 
-@app.put("/api/recipients/{recipient_id}")
 @app.patch("/api/recipients/{recipient_id}")
 def update_recipient(recipient_id: int, payload: RecipientUpdate):
     return service.update_recipient(recipient_id, payload)

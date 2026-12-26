@@ -63,13 +63,12 @@ class RuleEngineClient:
     def evaluate(
         self,
         batch: FoodBatch,
-        recipients: Optional[list[dict]] = None,
+        recipients: list[dict],
         client: Optional[httpx.Client] = None,
     ) -> DecisionResponse:
         url = f"{self.base_url}/evaluate"
         payload = batch.to_prolog_payload()
-        if recipients is not None:
-            payload["recipients"] = recipients
+        payload["recipients"] = recipients
         try:
             client_context = httpx.Client(timeout=self.timeout) if client is None else nullcontext(client)
             with client_context as http_client:

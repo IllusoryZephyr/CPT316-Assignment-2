@@ -43,7 +43,7 @@ This document locks down the shared interfaces, ports, JSON payloads, SQLite sch
 
 ### 2.2 Python → SWI-Prolog (`POST /evaluate`)
 
-Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) computed polymorphically by Python's `FoodBatch` subclass, and an optional `recipients` array (human-donation `CHARITY` recipients loaded from SQLite; when omitted, Prolog falls back to static `recipients.pl` facts):
+Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) computed polymorphically by Python's `FoodBatch` subclass, and `recipients` (required array of active `CHARITY` recipients loaded from SQLite):
 
 ```json
 {
@@ -103,7 +103,7 @@ Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) compute
 | `GET` | `/api/recipients` | List configured recipients/facilities and current assigned load | `200 OK` |
 | `GET` | `/api/recipients/{id}` | Get single recipient with current assigned load | `200 OK` |
 | `POST` | `/api/recipients` | Add a new recipient (`CHARITY` or `COMPOST`) | `201 Created` |
-| `PUT` / `PATCH` | `/api/recipients/{id}` | Update recipient name, halal/cold-storage flags, capacity, or allergens | `200 OK` |
+| `PATCH` | `/api/recipients/{id}` | Update recipient name, halal/cold-storage flags, capacity, or allergens | `200 OK` |
 | `DELETE` | `/api/recipients/{id}` | Remove a recipient | `200 OK` |
 
 ---
@@ -113,15 +113,14 @@ Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) compute
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Health check (`{"status": "ok", ...}`) |
-| `GET` | `/recipients` | List encoded `recipient/5` facts |
-| `POST` | `/evaluate` | Evaluate `food(Category, WeightKg, Hours, Temp, Halal, Allergens, RiskScore)` via `decide_action/5` |
+| `POST` | `/evaluate` | Evaluate `food(Category, WeightKg, Hours, Temp, Halal, Allergens, RiskScore)` against `RecipientList` via `decide_action/6` |
 
 Core exported predicates:
-- `recipients:recipient(Name, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)`
+- `recipients:default_recipients(RecipientList)`
 - `rules:unsafe_food(Category, Hours, Temp)`
 - `rules:compostable(Category)`
-- `rules:eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientName)`
-- `rules:decide_action(FoodTerm, Action, Priority, MatchedRecipient, Reason)`
+- `rules:eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName)`
+- `rules:decide_action(FoodTerm, RecipientList, Action, Priority, MatchedRecipient, Reason)`
 
 ---
 
