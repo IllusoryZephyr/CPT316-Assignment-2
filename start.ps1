@@ -127,9 +127,11 @@ if (-not $nodeRedPath) {
     Write-Host "[SKIP] Node-RED already listening on port 1880." -ForegroundColor Yellow
     $nodeRedActive = $true
 } else {
-    Write-Host "[START] Starting Node-RED (port 1880)..."
+    $flowsFile = Join-Path $Root "node-red\flows.json"
+    $nrCmdLine = '""' + $nodeRedPath + '" "' + $flowsFile + '""'
+    Write-Host "[START] Starting Node-RED (port 1880) with node-red\flows.json..."
     $nrProc = Start-Process -FilePath "cmd.exe" `
-        -ArgumentList "/c", "`"$nodeRedPath`"" `
+        -ArgumentList "/c", $nrCmdLine `
         -WorkingDirectory $Root `
         -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $LogDir "nodered.out.log") `
