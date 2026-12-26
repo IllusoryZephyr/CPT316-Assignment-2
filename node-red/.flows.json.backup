@@ -1,0 +1,1443 @@
+[
+    {
+        "id": "tab_flow1",
+        "type": "tab",
+        "label": "1. Food Batch Entry",
+        "disabled": false,
+        "info": "Logs surplus food batches, validates/normalizes inputs in JS, calls FastAPI POST /api/batches, and displays the Prolog rule decision."
+    },
+    {
+        "id": "tab_flow2",
+        "type": "tab",
+        "label": "2. Live Inventory & Actions",
+        "disabled": false,
+        "info": "Displays live inventory table and handles Mark Collected / Re-evaluate actions."
+    },
+    {
+        "id": "tab_flow3",
+        "type": "tab",
+        "label": "3. Expiry Watcher & Alerts",
+        "disabled": false,
+        "info": "Polls expiring batches every 60s and handles Simulate 1 Hour Passed demo trigger."
+    },
+    {
+        "id": "tab_flow4",
+        "type": "tab",
+        "label": "4. Waste Summary Charts",
+        "disabled": false,
+        "info": "Fetches aggregated kg and counts from GET /api/summary for Dashboard 2.0 charts."
+    },
+    {
+        "id": "ui_base_main",
+        "type": "ui-base",
+        "name": "Food Redistribution Hub",
+        "path": "/dashboard",
+        "appIcon": "",
+        "includeClientData": true,
+        "acceptsClientConfig": [
+            "ui-notification",
+            "ui-control"
+        ],
+        "showPathInSidebar": false,
+        "headerContent": "page",
+        "navigationStyle": "default",
+        "titleBarStyle": "default",
+        "showReconnectNotification": true,
+        "notificationDisplayTime": 1,
+        "showDisconnectNotification": true,
+        "allowDebugView": true
+    },
+    {
+        "id": "ui_theme_main",
+        "type": "ui-theme",
+        "name": "Eco Green Theme",
+        "colors": {
+            "surface": "#ffffff",
+            "primary": "#1b7a43",
+            "bgPage": "#f4f7f5",
+            "groupBg": "#ffffff",
+            "groupOutline": "#d8e3dc"
+        },
+        "sizes": {
+            "density": "default",
+            "pagePadding": "12px",
+            "groupGap": "12px",
+            "groupBorderRadius": "8px",
+            "widgetGap": "12px"
+        }
+    },
+    {
+        "id": "page_log_food",
+        "type": "ui-page",
+        "name": "Log Surplus Food",
+        "ui": "ui_base_main",
+        "path": "/log-food",
+        "icon": "mdi-food-apple",
+        "layout": "grid",
+        "theme": "ui_theme_main",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": "0",
+                "cols": "3"
+            },
+            {
+                "name": "Tablet",
+                "px": "576",
+                "cols": "6"
+            },
+            {
+                "name": "Small Desktop",
+                "px": "768",
+                "cols": "9"
+            },
+            {
+                "name": "Desktop",
+                "px": "1024",
+                "cols": "12"
+            }
+        ],
+        "order": 1,
+        "className": "",
+        "visible": true,
+        "disabled": false
+    },
+    {
+        "id": "page_inventory",
+        "type": "ui-page",
+        "name": "Live Decisions & Inventory",
+        "ui": "ui_base_main",
+        "path": "/inventory",
+        "icon": "mdi-table-large",
+        "layout": "grid",
+        "theme": "ui_theme_main",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": "0",
+                "cols": "3"
+            },
+            {
+                "name": "Tablet",
+                "px": "576",
+                "cols": "6"
+            },
+            {
+                "name": "Small Desktop",
+                "px": "768",
+                "cols": "9"
+            },
+            {
+                "name": "Desktop",
+                "px": "1024",
+                "cols": "12"
+            }
+        ],
+        "order": 2,
+        "className": "",
+        "visible": true,
+        "disabled": false
+    },
+    {
+        "id": "page_alerts",
+        "type": "ui-page",
+        "name": "Alerts & Waste Summary",
+        "ui": "ui_base_main",
+        "path": "/alerts-summary",
+        "icon": "mdi-bell-alert",
+        "layout": "grid",
+        "theme": "ui_theme_main",
+        "breakpoints": [
+            {
+                "name": "Default",
+                "px": "0",
+                "cols": "3"
+            },
+            {
+                "name": "Tablet",
+                "px": "576",
+                "cols": "6"
+            },
+            {
+                "name": "Small Desktop",
+                "px": "768",
+                "cols": "9"
+            },
+            {
+                "name": "Desktop",
+                "px": "1024",
+                "cols": "12"
+            }
+        ],
+        "order": 3,
+        "className": "",
+        "visible": true,
+        "disabled": false
+    },
+    {
+        "id": "grp_form",
+        "type": "ui-group",
+        "name": "Log Surplus Food Batch",
+        "page": "page_log_food",
+        "width": 6,
+        "height": 1,
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "grp_latest_decision",
+        "type": "ui-group",
+        "name": "Latest Rule Engine Decision",
+        "page": "page_log_food",
+        "width": 6,
+        "height": 1,
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "grp_inventory_actions",
+        "type": "ui-group",
+        "name": "Batch Controls",
+        "page": "page_inventory",
+        "width": 12,
+        "height": 1,
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "grp_inventory_table",
+        "type": "ui-group",
+        "name": "All Logged Batches & Decisions",
+        "page": "page_inventory",
+        "width": 12,
+        "height": 1,
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "grp_alerts",
+        "type": "ui-group",
+        "name": "Expiry Watcher & Urgent Alerts",
+        "page": "page_alerts",
+        "width": 12,
+        "height": 1,
+        "order": 1,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "grp_charts",
+        "type": "ui-group",
+        "name": "Food Redistribution & Waste Summary",
+        "page": "page_alerts",
+        "width": 12,
+        "height": 1,
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": true,
+        "disabled": false,
+        "groupType": "default"
+    },
+    {
+        "id": "a1b0f9d7d4a0e7ef",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "@flowfuse/node-red-dashboard": "1.41.0"
+        }
+    },
+    {
+        "id": "f1_form",
+        "type": "ui-form",
+        "z": "tab_flow1",
+        "name": "Surplus Food Entry Form",
+        "group": "grp_form",
+        "label": "Enter Surplus Food Details",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "options": [
+            {
+                "label": "Item Name",
+                "key": "item_name",
+                "type": "text",
+                "required": true,
+                "rows": null
+            },
+            {
+                "label": "Category (cooked | dairy | produce | packaged)",
+                "key": "category",
+                "type": "text",
+                "required": true,
+                "rows": null
+            },
+            {
+                "label": "Weight (kg)",
+                "key": "weight_kg",
+                "type": "number",
+                "required": true,
+                "rows": null
+            },
+            {
+                "label": "Hours to Expiry",
+                "key": "hours_to_expiry",
+                "type": "number",
+                "required": true,
+                "rows": null
+            },
+            {
+                "label": "Storage Temp (C)",
+                "key": "storage_temp_c",
+                "type": "number",
+                "required": true,
+                "rows": null
+            },
+            {
+                "label": "Halal Certified",
+                "key": "halal",
+                "type": "checkbox",
+                "required": false,
+                "rows": null
+            },
+            {
+                "label": "Allergens (comma-separated, e.g. peanuts, egg)",
+                "key": "allergens",
+                "type": "text",
+                "required": false,
+                "rows": null
+            },
+            {
+                "label": "Donor Name",
+                "key": "donor_name",
+                "type": "text",
+                "required": true,
+                "rows": null
+            }
+        ],
+        "formValue": {
+            "item_name": "",
+            "category": "cooked",
+            "weight_kg": 4.5,
+            "hours_to_expiry": 3,
+            "storage_temp_c": 5,
+            "halal": true,
+            "allergens": "",
+            "donor_name": ""
+        },
+        "payload": "",
+        "submit": "Evaluate & Log Batch",
+        "cancel": "Clear",
+        "resetOnSubmit": false,
+        "topic": "food_batch_submit",
+        "topicType": "str",
+        "splitLayout": false,
+        "className": "",
+        "passthru": false,
+        "dropdownOptions": [],
+        "x": 150,
+        "y": 480,
+        "wires": [
+            [
+                "f1_validate"
+            ]
+        ]
+    },
+    {
+        "id": "f1_validate",
+        "type": "function",
+        "z": "tab_flow1",
+        "name": "Validate & Normalize Payload",
+        "func": "const raw = msg.payload || {};\nconst validCategories = ['cooked', 'dairy', 'produce', 'packaged'];\n\nconst itemName = String(raw.item_name || '').trim();\nconst donorName = String(raw.donor_name || '').trim();\nconst category = String(raw.category || '').trim().toLowerCase();\nconst weightKg = Number(raw.weight_kg);\nconst hoursToExpiry = Number(raw.hours_to_expiry);\nconst storageTempC = Number(raw.storage_temp_c);\nconst halal = Boolean(raw.halal);\n\nlet allergens = [];\nif (Array.isArray(raw.allergens)) {\n    allergens = raw.allergens.map(a => String(a).trim().toLowerCase()).filter(Boolean);\n} else if (typeof raw.allergens === 'string') {\n    allergens = raw.allergens.split(',').map(a => a.trim().toLowerCase()).filter(Boolean);\n}\n\nconst errors = [];\nif (!itemName) errors.push('Item Name is required.');\nif (!donorName) errors.push('Donor Name is required.');\nif (!validCategories.includes(category)) errors.push('Category must be cooked, dairy, produce, or packaged.');\nif (!Number.isFinite(weightKg) || weightKg <= 0) errors.push('Weight (kg) must be greater than 0.');\nif (!Number.isFinite(hoursToExpiry)) errors.push('Hours to Expiry must be a number.');\nif (!Number.isFinite(storageTempC)) errors.push('Storage Temp (C) must be a number.');\n\nif (errors.length > 0) {\n    msg.valid = false;\n    msg.payload = errors.join(' ');\n    msg.ui_update = { color: 'error' };\n    return [null, msg];\n}\n\nmsg.valid = true;\nmsg.headers = { 'Content-Type': 'application/json' };\nmsg.payload = {\n    item_name: itemName,\n    category: category,\n    weight_kg: weightKg,\n    hours_to_expiry: hoursToExpiry,\n    storage_temp_c: storageTempC,\n    halal: halal,\n    allergens: allergens,\n    donor_name: donorName\n};\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 480,
+        "wires": [
+            [
+                "f1_http_post"
+            ],
+            [
+                "f1_notify_err"
+            ]
+        ]
+    },
+    {
+        "id": "f1_http_post",
+        "type": "http request",
+        "z": "tab_flow1",
+        "name": "POST /api/batches",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://localhost:8000/api/batches",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 650,
+        "y": 440,
+        "wires": [
+            [
+                "f1_format_result"
+            ]
+        ]
+    },
+    {
+        "id": "f1_format_result",
+        "type": "function",
+        "z": "tab_flow1",
+        "name": "Format Decision & Handle Errors",
+        "func": "const status = msg.statusCode || 500;\nconst body = msg.payload || {};\n\nif (status >= 400) {\n    const detail = body.detail || 'Backend or SWI-Prolog rule server is unreachable.';\n    const errMsg = { payload: `Error (${status}): ${detail}` };\n    const cardMsg = {\n        payload: `<div style=\"padding:14px;border-left:5px solid #c62828;background:#ffebee;border-radius:6px;\"><strong>Evaluation Failed (${status})</strong><br/>${detail}</div>`\n    };\n    return [errMsg, cardMsg, null];\n}\n\nconst colorMap = {\n    DONATE: '#1b7a43',\n    DISCOUNT: '#ef6c00',\n    COMPOST: '#6d4c41',\n    DISCARD: '#c62828'\n};\nconst badgeColor = colorMap[body.action] || '#37474f';\n\nconst toastMsg = {\n    payload: `${body.action} (${body.priority}) -> ${body.matched_recipient}: ${body.reason}`\n};\n\nconst cardHtml = `\n<div style=\"padding:16px;border-left:6px solid ${badgeColor};background:#f8faf9;border-radius:8px;font-family:sans-serif;\">\n  <div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;\">\n    <strong style=\"font-size:18px;\">${body.item_name} (#${body.id})</strong>\n    <span style=\"background:${badgeColor};color:#fff;padding:4px 10px;border-radius:12px;font-weight:bold;font-size:13px;\">${body.action} | ${body.priority}</span>\n  </div>\n  <p style=\"margin:4px 0;\"><strong>Recipient / Target:</strong> ${body.matched_recipient}</p>\n  <p style=\"margin:4px 0;\"><strong>Risk Score:</strong> ${body.risk_score} / 100 | <strong>Weight:</strong> ${body.weight_kg} kg</p>\n  <p style=\"margin:8px 0 0 0;color:#37474f;\"><strong>Prolog Reason:</strong> ${body.reason}</p>\n</div>`;\n\nreturn [toastMsg, { payload: cardHtml }, { payload: 'refresh' }];",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 910,
+        "y": 440,
+        "wires": [
+            [
+                "f1_notify_ok"
+            ],
+            [
+                "f1_decision_card"
+            ],
+            [
+                "f1_link_refresh"
+            ]
+        ]
+    },
+    {
+        "id": "f1_notify_ok",
+        "type": "ui-notification",
+        "z": "tab_flow1",
+        "ui": "ui_base_main",
+        "position": "top right",
+        "colorDefault": true,
+        "color": "#1b7a43",
+        "displayTime": "6",
+        "showCountdown": true,
+        "outputs": 1,
+        "allowDismiss": true,
+        "dismissText": "Close",
+        "raw": false,
+        "className": "",
+        "name": "Decision Toast",
+        "x": 1170,
+        "y": 380,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f1_notify_err",
+        "type": "ui-notification",
+        "z": "tab_flow1",
+        "ui": "ui_base_main",
+        "position": "top right",
+        "colorDefault": false,
+        "color": "#c62828",
+        "displayTime": "5",
+        "showCountdown": true,
+        "outputs": 1,
+        "allowDismiss": true,
+        "dismissText": "Close",
+        "raw": false,
+        "className": "",
+        "name": "Validation Error Toast",
+        "x": 660,
+        "y": 520,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f1_decision_card",
+        "type": "ui-template",
+        "z": "tab_flow1",
+        "group": "grp_latest_decision",
+        "page": "",
+        "ui": "",
+        "name": "Latest Decision Card",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "head": "",
+        "format": "<template>\n    <div v-if=\"msg && msg.payload\" v-html=\"msg.payload\"></div>\n    <p v-else style=\"color:#607d8b;\">Submit a food batch on the left to see the live Prolog rule decision.</p>\n</template>",
+        "noerr": 0,
+        "storeOutMessages": true,
+        "passthru": true,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1190,
+        "y": 440,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f1_link_refresh",
+        "type": "link out",
+        "z": "tab_flow1",
+        "name": "Trigger Refresh All",
+        "mode": "link",
+        "links": [
+            "f2_link_in",
+            "f4_link_in"
+        ],
+        "x": 1135,
+        "y": 500,
+        "wires": []
+    },
+    {
+        "id": "f2_inject_init",
+        "type": "inject",
+        "z": "tab_flow2",
+        "name": "Auto-Load Inventory (30s)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "30",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "1",
+        "topic": "",
+        "payload": "refresh",
+        "payloadType": "str",
+        "x": 920,
+        "y": 220,
+        "wires": [
+            [
+                "f2_http_get"
+            ]
+        ]
+    },
+    {
+        "id": "f2_link_in",
+        "type": "link in",
+        "z": "tab_flow2",
+        "name": "Refresh Inventory In",
+        "links": [
+            "f1_link_refresh",
+            "f3_link_refresh"
+        ],
+        "x": 855,
+        "y": 280,
+        "wires": [
+            [
+                "f2_http_get"
+            ]
+        ]
+    },
+    {
+        "id": "f2_btn_refresh",
+        "type": "ui-button",
+        "z": "tab_flow2",
+        "group": "grp_inventory_actions",
+        "name": "Refresh Inventory",
+        "label": "Refresh Inventory",
+        "order": 1,
+        "width": "3",
+        "height": "1",
+        "emulateClick": false,
+        "tooltip": "",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "mdi-refresh",
+        "iconPosition": "left",
+        "payload": "refresh",
+        "payloadType": "str",
+        "topic": "refresh",
+        "topicType": "str",
+        "buttonColor": "",
+        "textColor": "",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 900,
+        "y": 340,
+        "wires": [
+            [
+                "f2_http_get"
+            ]
+        ]
+    },
+    {
+        "id": "f2_http_get",
+        "type": "http request",
+        "z": "tab_flow2",
+        "name": "GET /api/batches",
+        "method": "GET",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://localhost:8000/api/batches",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 1160,
+        "y": 280,
+        "wires": [
+            [
+                "f2_map_table"
+            ]
+        ]
+    },
+    {
+        "id": "f2_map_table",
+        "type": "function",
+        "z": "tab_flow2",
+        "name": "Format Inventory Table Rows",
+        "func": "const batches = (msg.payload && Array.isArray(msg.payload.batches)) ? msg.payload.batches : [];\nmsg.payload = batches.map(b => ({\n    id: b.id,\n    item_name: b.item_name,\n    category: b.category,\n    weight_kg: b.weight_kg,\n    hours_to_expiry: b.hours_to_expiry,\n    storage_temp_c: b.storage_temp_c,\n    risk_score: b.risk_score,\n    action: b.action,\n    priority: b.priority,\n    matched_recipient: b.matched_recipient,\n    status: b.status\n}));\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1410,
+        "y": 280,
+        "wires": [
+            [
+                "f2_ui_table"
+            ]
+        ]
+    },
+    {
+        "id": "f2_ui_table",
+        "type": "ui-table",
+        "z": "tab_flow2",
+        "group": "grp_inventory_table",
+        "name": "Inventory Table",
+        "label": "Food Batches & Rule Decisions",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "maxrows": 15,
+        "passthru": false,
+        "autocols": true,
+        "showSearch": true,
+        "deselect": true,
+        "selectionType": "none",
+        "columns": null,
+        "mobileBreakpoint": "sm",
+        "mobileBreakpointType": "defaults",
+        "action": "replace",
+        "uniqueKey": "id",
+        "className": "",
+        "x": 1670,
+        "y": 280,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f2_input_id",
+        "type": "ui-text-input",
+        "z": "tab_flow2",
+        "group": "grp_inventory_actions",
+        "name": "Batch ID Input",
+        "label": "Target Batch ID",
+        "order": 2,
+        "width": "3",
+        "height": "1",
+        "topic": "batch_id",
+        "topicType": "str",
+        "mode": "number",
+        "tooltip": "Enter batch ID to update or re-evaluate",
+        "delay": 100,
+        "passthru": true,
+        "sendOnDelay": false,
+        "sendOnBlur": true,
+        "sendOnEnter": true,
+        "className": "",
+        "clearable": false,
+        "sendOnClear": false,
+        "icon": "",
+        "iconPosition": "left",
+        "iconInnerPosition": "inside",
+        "x": 320,
+        "y": 560,
+        "wires": [
+            [
+                "f2_store_id"
+            ]
+        ]
+    },
+    {
+        "id": "f2_store_id",
+        "type": "function",
+        "z": "tab_flow2",
+        "name": "Store Selected Batch ID",
+        "func": "flow.set('selectedBatchId', Number(msg.payload));\nreturn null;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 570,
+        "y": 560,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f2_btn_collect",
+        "type": "ui-button",
+        "z": "tab_flow2",
+        "group": "grp_inventory_actions",
+        "name": "Mark Collected",
+        "label": "Mark Collected",
+        "order": 3,
+        "width": "3",
+        "height": "1",
+        "emulateClick": false,
+        "tooltip": "",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "mdi-check-circle",
+        "iconPosition": "left",
+        "payload": "COLLECTED",
+        "payloadType": "str",
+        "topic": "collect",
+        "topicType": "str",
+        "buttonColor": "#1b7a43",
+        "textColor": "#ffffff",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 330,
+        "y": 620,
+        "wires": [
+            [
+                "f2_prep_patch"
+            ]
+        ]
+    },
+    {
+        "id": "f2_btn_reeval",
+        "type": "ui-button",
+        "z": "tab_flow2",
+        "group": "grp_inventory_actions",
+        "name": "Re-evaluate",
+        "label": "Re-evaluate Batch",
+        "order": 4,
+        "width": "3",
+        "height": "1",
+        "emulateClick": false,
+        "tooltip": "",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "mdi-scale-balance",
+        "iconPosition": "left",
+        "payload": "reeval",
+        "payloadType": "str",
+        "topic": "reeval",
+        "topicType": "str",
+        "buttonColor": "#0277bd",
+        "textColor": "#ffffff",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 320,
+        "y": 680,
+        "wires": [
+            [
+                "f2_prep_reeval"
+            ]
+        ]
+    },
+    {
+        "id": "f2_prep_patch",
+        "type": "function",
+        "z": "tab_flow2",
+        "name": "Build PATCH Status Request",
+        "func": "const id = flow.get('selectedBatchId');\nif (!id || id <= 0) {\n    return [null, { payload: 'Please enter a valid Target Batch ID first.' }];\n}\nmsg.url = `http://localhost:8000/api/batches/${id}/status`;\nmsg.headers = { 'Content-Type': 'application/json' };\nmsg.payload = { status: 'COLLECTED' };\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 620,
+        "wires": [
+            [
+                "f2_http_patch"
+            ],
+            [
+                "f2_notify_action"
+            ]
+        ]
+    },
+    {
+        "id": "f2_prep_reeval",
+        "type": "function",
+        "z": "tab_flow2",
+        "name": "Build Re-evaluate Request",
+        "func": "const id = flow.get('selectedBatchId');\nif (!id || id <= 0) {\n    return [null, { payload: 'Please enter a valid Target Batch ID first.' }];\n}\nmsg.url = `http://localhost:8000/api/batches/${id}/re-evaluate`;\nmsg.headers = { 'Content-Type': 'application/json' };\nmsg.payload = {};\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 580,
+        "y": 680,
+        "wires": [
+            [
+                "f2_http_reeval"
+            ],
+            [
+                "f2_notify_action"
+            ]
+        ]
+    },
+    {
+        "id": "f2_http_patch",
+        "type": "http request",
+        "z": "tab_flow2",
+        "name": "PATCH Batch Status",
+        "method": "PATCH",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 840,
+        "y": 620,
+        "wires": [
+            [
+                "f2_http_get",
+                "f2_notify_done"
+            ]
+        ]
+    },
+    {
+        "id": "f2_http_reeval",
+        "type": "http request",
+        "z": "tab_flow2",
+        "name": "POST Re-evaluate",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 840,
+        "y": 680,
+        "wires": [
+            [
+                "f2_http_get",
+                "f2_notify_done"
+            ]
+        ]
+    },
+    {
+        "id": "f2_notify_done",
+        "type": "function",
+        "z": "tab_flow2",
+        "name": "Format Action Notification",
+        "func": "const b = msg.payload || {};\nif (msg.statusCode >= 400) {\n    return { payload: `Action failed (${msg.statusCode}): ${b.detail || 'Unknown error'}` };\n}\nreturn { payload: `Batch #${b.id} (${b.item_name}) -> ${b.status} | ${b.action} (${b.matched_recipient})` };",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1110,
+        "y": 620,
+        "wires": [
+            [
+                "f2_notify_action"
+            ]
+        ]
+    },
+    {
+        "id": "f2_notify_action",
+        "type": "ui-notification",
+        "z": "tab_flow2",
+        "ui": "ui_base_main",
+        "position": "top right",
+        "colorDefault": true,
+        "color": "#1b7a43",
+        "displayTime": "4",
+        "showCountdown": true,
+        "outputs": 1,
+        "allowDismiss": true,
+        "dismissText": "Close",
+        "raw": false,
+        "className": "",
+        "name": "Inventory Action Toast",
+        "x": 1380,
+        "y": 740,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f3_inject_poll",
+        "type": "inject",
+        "z": "tab_flow3",
+        "name": "Poll Expiring Batches (60s)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "60",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "2",
+        "topic": "",
+        "payload": "poll",
+        "payloadType": "str",
+        "x": 240,
+        "y": 480,
+        "wires": [
+            [
+                "f3_http_expiring"
+            ]
+        ]
+    },
+    {
+        "id": "f3_http_expiring",
+        "type": "http request",
+        "z": "tab_flow3",
+        "name": "GET /api/batches/expiring?hours=4",
+        "method": "GET",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://localhost:8000/api/batches/expiring?hours=4",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 520,
+        "y": 480,
+        "wires": [
+            [
+                "f3_format_alerts"
+            ]
+        ]
+    },
+    {
+        "id": "f3_btn_sim",
+        "type": "ui-button",
+        "z": "tab_flow3",
+        "group": "grp_alerts",
+        "name": "Simulate 1 Hour Passed",
+        "label": "Simulate 1 Hour Passed (Demo Trigger)",
+        "order": 1,
+        "width": "6",
+        "height": "1",
+        "emulateClick": false,
+        "tooltip": "Decrements hours_to_expiry on all PENDING batches and re-evaluates via SWI-Prolog",
+        "color": "",
+        "bgcolor": "",
+        "className": "",
+        "icon": "mdi-clock-fast",
+        "iconPosition": "left",
+        "payload": "{\"hours\": 1.0}",
+        "payloadType": "json",
+        "topic": "simulate",
+        "topicType": "str",
+        "buttonColor": "#ef6c00",
+        "textColor": "#ffffff",
+        "iconColor": "",
+        "enableClick": true,
+        "enablePointerdown": false,
+        "pointerdownPayload": "",
+        "pointerdownPayloadType": "str",
+        "enablePointerup": false,
+        "pointerupPayload": "",
+        "pointerupPayloadType": "str",
+        "x": 240,
+        "y": 580,
+        "wires": [
+            [
+                "f3_http_sim"
+            ]
+        ]
+    },
+    {
+        "id": "f3_http_sim",
+        "type": "http request",
+        "z": "tab_flow3",
+        "name": "POST /api/simulate-time",
+        "method": "POST",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://localhost:8000/api/simulate-time",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [
+            {
+                "keyType": "other",
+                "keyValue": "Content-Type",
+                "valueType": "other",
+                "valueValue": "application/json"
+            }
+        ],
+        "x": 500,
+        "y": 580,
+        "wires": [
+            [
+                "f3_handle_sim",
+                "f3_http_expiring",
+                "f3_link_refresh"
+            ]
+        ]
+    },
+    {
+        "id": "f3_handle_sim",
+        "type": "function",
+        "z": "tab_flow3",
+        "name": "Summarize Time Simulation",
+        "func": "const res = msg.payload || {};\nconst transitions = res.transitions || [];\nconst urgent = res.urgent_alerts || [];\nlet text = `Simulated +${res.simulated_hours || 1}h across ${res.updated_count || 0} pending batches. `;\nif (transitions.length > 0) {\n    text += 'Transitions: ' + transitions.map(t => `#${t.batch_id} ${t.item_name} (${t.from_action} -> ${t.to_action})`).join(', ');\n} else {\n    text += `${urgent.length} HIGH-priority alerts active.`;\n}\nreturn { payload: text, priority: urgent.length > 0 ? 'HIGH' : 'LOW' };",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 770,
+        "y": 580,
+        "wires": [
+            [
+                "f3_switch_high"
+            ]
+        ]
+    },
+    {
+        "id": "f3_switch_high",
+        "type": "switch",
+        "z": "tab_flow3",
+        "name": "priority === HIGH?",
+        "property": "priority",
+        "propertyType": "msg",
+        "rules": [
+            {
+                "t": "eq",
+                "v": "HIGH",
+                "vt": "str"
+            },
+            {
+                "t": "else"
+            }
+        ],
+        "checkall": "true",
+        "repair": false,
+        "outputs": 2,
+        "x": 1000,
+        "y": 580,
+        "wires": [
+            [
+                "f3_notify_urgent",
+                "f3_debug_telegram"
+            ],
+            [
+                "f3_notify_urgent"
+            ]
+        ]
+    },
+    {
+        "id": "f3_format_alerts",
+        "type": "function",
+        "z": "tab_flow3",
+        "name": "Render Urgent Alert Banner",
+        "func": "const batches = (msg.payload && Array.isArray(msg.payload.batches)) ? msg.payload.batches : [];\nconst urgent = batches.filter(b => b.priority === 'HIGH');\n\nif (urgent.length === 0) {\n    return {\n        payload: '<div style=\"padding:12px;background:#e8f5e9;border-left:5px solid #1b7a43;border-radius:6px;\">All active batches are within safe time windows. No HIGH-priority alerts.</div>'\n    };\n}\n\nconst items = urgent.map(b =>\n    `<li style=\"margin:4px 0;\"><strong>#${b.id} ${b.item_name}</strong> (${b.hours_to_expiry}h left) &rarr; <strong>${b.action}</strong> (${b.matched_recipient}) &mdash; ${b.reason}</li>`\n).join('');\n\nreturn {\n    payload: `<div style=\"padding:14px;background:#fff3e0;border-left:6px solid #e65100;border-radius:6px;\">\n      <strong style=\"color:#bf360c;font-size:15px;\">URGENT EXPIRY &amp; SAFETY ALERTS (${urgent.length})</strong>\n      <ul style=\"margin:8px 0 0 18px;padding:0;\">${items}</ul>\n    </div>`\n};",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 800,
+        "y": 480,
+        "wires": [
+            [
+                "f3_alert_banner"
+            ]
+        ]
+    },
+    {
+        "id": "f3_alert_banner",
+        "type": "ui-template",
+        "z": "tab_flow3",
+        "group": "grp_alerts",
+        "page": "",
+        "ui": "",
+        "name": "Urgent Alert Banner",
+        "order": 2,
+        "width": 0,
+        "height": 0,
+        "head": "",
+        "format": "<template>\n    <div v-if=\"msg && msg.payload\" v-html=\"msg.payload\"></div>\n    <p v-else style=\"color:#607d8b;\">Checking active batches for expiry alerts...</p>\n</template>",
+        "noerr": 0,
+        "storeOutMessages": true,
+        "passthru": true,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1080,
+        "y": 480,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f3_notify_urgent",
+        "type": "ui-notification",
+        "z": "tab_flow3",
+        "ui": "ui_base_main",
+        "position": "top right",
+        "colorDefault": false,
+        "color": "#e65100",
+        "displayTime": "6",
+        "showCountdown": true,
+        "outputs": 1,
+        "allowDismiss": true,
+        "dismissText": "Acknowledge",
+        "raw": false,
+        "className": "",
+        "name": "Urgent Expiry Toast",
+        "x": 1250,
+        "y": 560,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f3_debug_telegram",
+        "type": "debug",
+        "z": "tab_flow3",
+        "name": "Optional Telegram/Email Hook",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1270,
+        "y": 620,
+        "wires": []
+    },
+    {
+        "id": "f3_link_refresh",
+        "type": "link out",
+        "z": "tab_flow3",
+        "name": "Refresh After Time Sim",
+        "mode": "link",
+        "links": [
+            "f2_link_in",
+            "f4_link_in"
+        ],
+        "x": 725,
+        "y": 640,
+        "wires": []
+    },
+    {
+        "id": "f4_inject_summary",
+        "type": "inject",
+        "z": "tab_flow4",
+        "name": "Poll Summary (30s)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "30",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "1.5",
+        "topic": "",
+        "payload": "summary",
+        "payloadType": "str",
+        "x": 340,
+        "y": 480,
+        "wires": [
+            [
+                "f4_http_summary"
+            ]
+        ]
+    },
+    {
+        "id": "f4_link_in",
+        "type": "link in",
+        "z": "tab_flow4",
+        "name": "Refresh Summary In",
+        "links": [
+            "f1_link_refresh",
+            "f3_link_refresh"
+        ],
+        "x": 285,
+        "y": 540,
+        "wires": [
+            [
+                "f4_http_summary"
+            ]
+        ]
+    },
+    {
+        "id": "f4_http_summary",
+        "type": "http request",
+        "z": "tab_flow4",
+        "name": "GET /api/summary",
+        "method": "GET",
+        "ret": "obj",
+        "paytoqs": "ignore",
+        "url": "http://localhost:8000/api/summary",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 570,
+        "y": 500,
+        "wires": [
+            [
+                "f4_format_charts"
+            ]
+        ]
+    },
+    {
+        "id": "f4_format_charts",
+        "type": "function",
+        "z": "tab_flow4",
+        "name": "Format Pie & Bar Chart Data",
+        "func": "const summary = msg.payload || {};\nconst breakdown = Array.isArray(summary.breakdown) ? summary.breakdown : [];\n\nconst kgSeries = breakdown.map(item => ({\n    action: item.action,\n    weight_kg: item.weight_kg\n}));\n\nconst countSeries = breakdown.map(item => ({\n    action: item.action,\n    count: item.count\n}));\n\nconst kpiHtml = `\n<div style=\"display:flex;gap:16px;flex-wrap:wrap;font-family:sans-serif;\">\n  <div style=\"flex:1;min-width:140px;padding:12px;background:#e8f5e9;border-radius:8px;\">\n    <div style=\"font-size:12px;color:#2e7d32;\">TOTAL BATCHES</div>\n    <div style=\"font-size:24px;font-weight:bold;\">${summary.total_batches || 0}</div>\n  </div>\n  <div style=\"flex:1;min-width:140px;padding:12px;background:#e3f2fd;border-radius:8px;\">\n    <div style=\"font-size:12px;color:#1565c0;\">TOTAL WEIGHT (KG)</div>\n    <div style=\"font-size:24px;font-weight:bold;\">${summary.total_weight_kg || 0} kg</div>\n  </div>\n  <div style=\"flex:1;min-width:140px;padding:12px;background:#fff3e0;border-radius:8px;\">\n    <div style=\"font-size:12px;color:#e65100;\">URGENT PENDING</div>\n    <div style=\"font-size:24px;font-weight:bold;\">${summary.urgent_pending_count || 0}</div>\n  </div>\n</div>`;\n\nreturn [\n    { payload: kgSeries },\n    { payload: countSeries },\n    { payload: kpiHtml }\n];",
+        "outputs": 3,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 830,
+        "y": 500,
+        "wires": [
+            [
+                "f4_chart_pie"
+            ],
+            [
+                "f4_chart_bar"
+            ],
+            [
+                "f4_kpi_banner"
+            ]
+        ]
+    },
+    {
+        "id": "f4_kpi_banner",
+        "type": "ui-template",
+        "z": "tab_flow4",
+        "group": "grp_charts",
+        "page": "",
+        "ui": "",
+        "name": "KPI Totals",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "head": "",
+        "format": "<template>\n    <div v-if=\"msg && msg.payload\" v-html=\"msg.payload\"></div>\n    <p v-else style=\"color:#607d8b;\">Loading waste summary...</p>\n</template>",
+        "noerr": 0,
+        "storeOutMessages": true,
+        "passthru": true,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 1110,
+        "y": 560,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f4_chart_pie",
+        "type": "ui-chart",
+        "z": "tab_flow4",
+        "group": "grp_charts",
+        "name": "Weight by Action (kg)",
+        "label": "Total Weight by Action (kg)",
+        "order": 2,
+        "chartType": "doughnut",
+        "category": "",
+        "categoryType": "none",
+        "xAxisLabel": "Action",
+        "xAxisProperty": "action",
+        "xAxisPropertyType": "property",
+        "xAxisType": "radial",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisLabel": "Weight (kg)",
+        "yAxisProperty": "weight_kg",
+        "yAxisPropertyType": "property",
+        "ymin": "",
+        "ymax": "",
+        "bins": 10,
+        "action": "replace",
+        "stackSeries": false,
+        "pointShape": "circle",
+        "pointRadius": 4,
+        "showLegend": true,
+        "removeOlder": 1,
+        "removeOlderUnit": "3600",
+        "removeOlderPoints": "",
+        "colors": [
+            "#1b7a43",
+            "#ef6c00",
+            "#6d4c41",
+            "#c62828"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "width": 6,
+        "height": 6,
+        "className": "",
+        "interpolation": "linear",
+        "x": 1140,
+        "y": 440,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f4_chart_bar",
+        "type": "ui-chart",
+        "z": "tab_flow4",
+        "group": "grp_charts",
+        "name": "Batch Count by Action",
+        "label": "Batch Count by Action",
+        "order": 3,
+        "chartType": "bar",
+        "category": "action",
+        "categoryType": "property",
+        "xAxisLabel": "Action",
+        "xAxisProperty": "action",
+        "xAxisPropertyType": "property",
+        "xAxisType": "category",
+        "xAxisFormat": "",
+        "xAxisFormatType": "auto",
+        "xmin": "",
+        "xmax": "",
+        "yAxisLabel": "Batches",
+        "yAxisProperty": "count",
+        "yAxisPropertyType": "property",
+        "ymin": "0",
+        "ymax": "",
+        "bins": 10,
+        "action": "replace",
+        "stackSeries": true,
+        "pointShape": "circle",
+        "pointRadius": 4,
+        "showLegend": false,
+        "removeOlder": 1,
+        "removeOlderUnit": "3600",
+        "removeOlderPoints": "",
+        "colors": [
+            "#1b7a43",
+            "#ef6c00",
+            "#6d4c41",
+            "#c62828"
+        ],
+        "textColor": [
+            "#666666"
+        ],
+        "textColorDefault": true,
+        "gridColor": [
+            "#e5e5e5"
+        ],
+        "gridColorDefault": true,
+        "width": 6,
+        "height": 6,
+        "className": "",
+        "interpolation": "linear",
+        "x": 1140,
+        "y": 500,
+        "wires": [
+            []
+        ]
+    }
+]
