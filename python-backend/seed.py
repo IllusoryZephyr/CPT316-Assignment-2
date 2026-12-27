@@ -21,7 +21,7 @@ if str(_CURRENT_DIR) not in sys.path:
 
 from database import DatabaseManager
 from models import DecisionResponse, FoodBatch, FoodBatchCreate, create_food_batch
-from services import RuleEngineClient, RuleEngineUnavailableError
+from services import RuleEngineClient, RuleEngineUnavailableError, reserve_pending_capacity
 
 
 DEMO_BATCHES = [
@@ -116,8 +116,8 @@ DEMO_BATCHES = [
         "fallback": (
             "DONATE",
             "HIGH",
-            "Penang Soup Kitchen",
-            "Safe produce food within 24.0h window (16.0h left); matches halal, cold-storage, capacity, and allergen requirements for Penang Soup Kitchen.",
+            "Komtar Community Shelter",
+            "Komtar Community Shelter has room for the 18 kg produce batch and meets its requirements.",
         ),
     },
     {
@@ -221,7 +221,9 @@ DEMO_BATCHES = [
 def seed_database(offline: bool = False) -> None:
     db = DatabaseManager()
     db.init_db()
-    charity_recipients = db.get_charity_recipients_for_prolog()
+    # Seeding replaces all batches after evaluation, so prior pending records
+    # must not consume capacity and change the deterministic demo decisions.
+    charity_recipients, compost_facilities = db.get_recipients_for_prolog(include_load=False)
 
     client = RuleEngineClient()
     prolog_online = False
@@ -241,7 +243,12 @@ def seed_database(offline: bool = False) -> None:
         batch = create_food_batch(**validated.model_dump(), status=entry["status"])
 
         if prolog_online:
-            decision = client.evaluate(batch, recipients=charity_recipients)
+            decision = client.evaluate(
+                batch,
+                recipients=charity_recipients,
+                compost_facilities=compost_facilities,
+            )
+            reserve_pending_capacity(batch, decision, charity_recipients, compost_facilities)
         else:
             act, prio, recip, reason = entry["fallback"]
             decision = DecisionResponse(

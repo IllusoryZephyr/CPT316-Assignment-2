@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from contextlib import nullcontext
+from decimal import Decimal
 from typing import Optional
 
 import httpx
@@ -65,10 +66,14 @@ class RuleEngineClient:
         batch: FoodBatch,
         recipients: list[dict],
         client: Optional[httpx.Client] = None,
+        *,
+        compost_facilities: Optional[list[dict]] = None,
     ) -> DecisionResponse:
         url = f"{self.base_url}/evaluate"
         payload = batch.to_prolog_payload()
         payload["recipients"] = recipients
+        if compost_facilities is not None:
+            payload["compost_facilities"] = compost_facilities
         try:
             client_context = httpx.Client(timeout=self.timeout) if client is None else nullcontext(client)
             with client_context as http_client:
@@ -101,6 +106,20 @@ class RuleEngineClient:
             ) from exc
 
 
+def reserve_pending_capacity(
+    batch: FoodBatch, decision: DecisionResponse, charities: list[dict], facilities: list[dict],
+) -> None:
+    """Account for a staged decision before the next Prolog call in the same transaction."""
+    if batch.status != "PENDING":
+        return
+    destinations = {"DONATE": charities, "COMPOST": facilities}
+    for destination in destinations.get(decision.action, []):
+        if destination["name"] == decision.matched_recipient:
+            load = Decimal(str(destination["current_load_kg"])) + Decimal(str(batch.weight_kg))
+            destination["current_load_kg"] = float(load)
+            break
+
+
 class FoodManagementService:
     """Coordinates OOP domain logic, Prolog rule evaluation, and SQLite persistence."""
 
@@ -120,6 +139,8 @@ class FoodManagementService:
             hours_to_expiry=row["hours_to_expiry"],
             storage_temp_c=row["storage_temp_c"],
             halal=row["halal"],
+            sealed=row["sealed"],
+            contaminated=row["contaminated"],
             allergens=row["allergens"],
             donor_name=row["donor_name"],
             batch_id=row["id"],
@@ -129,8 +150,12 @@ class FoodManagementService:
 
     def create_and_evaluate_batch(self, payload: FoodBatchCreate) -> dict:
         batch = create_food_batch(**payload.model_dump())
-        recipients = self.db.get_charity_recipients_for_prolog()
-        decision = self.rule_client.evaluate(batch, recipients=recipients)
+        recipients, compost_facilities = self.db.get_recipients_for_prolog()
+        decision = self.rule_client.evaluate(
+            batch,
+            recipients=recipients,
+            compost_facilities=compost_facilities,
+        )
         batch_id = self.db.insert_evaluated_batch(batch, decision)
         return self.get_batch(batch_id)
 
@@ -155,8 +180,12 @@ class FoodManagementService:
     def re_evaluate_batch(self, batch_id: int) -> dict:
         existing = self.get_batch(batch_id, for_display=False)
         batch = self._row_to_domain_batch(existing)
-        recipients = self.db.get_charity_recipients_for_prolog()
-        decision = self.rule_client.evaluate(batch, recipients=recipients)
+        recipients, compost_facilities = self.db.get_recipients_for_prolog(exclude_batch_id=batch_id)
+        decision = self.rule_client.evaluate(
+            batch,
+            recipients=recipients,
+            compost_facilities=compost_facilities,
+        )
         self.db.apply_evaluations([(batch, existing["updated_at"], decision)])
         return self.get_batch(batch_id)
 
@@ -165,7 +194,10 @@ class FoodManagementService:
         pending_rows = self.db.get_all_batches_with_latest_decision(
             status="PENDING", for_display=False
         )
-        recipients = self.db.get_charity_recipients_for_prolog()
+        # Rebuild all pending reservations together. Earlier expiry wins, with
+        # the oldest batch first for ties. No previous load is counted twice.
+        pending_rows.sort(key=lambda row: (row["hours_to_expiry"], row["id"]))
+        recipients, compost_facilities = self.db.get_recipients_for_prolog(include_load=False)
         evaluations: list[tuple[FoodBatch, str, DecisionResponse]] = []
         transitions: list[dict] = []
         urgent_alerts: list[dict] = []
@@ -176,8 +208,12 @@ class FoodManagementService:
                 batch = self._row_to_domain_batch(row)
                 new_hours = round(batch.advance_time(hours), 2)
                 decision = self.rule_client.evaluate(
-                    batch, recipients=recipients, client=http_client
+                    batch,
+                    recipients=recipients,
+                    compost_facilities=compost_facilities,
+                    client=http_client,
                 )
+                reserve_pending_capacity(batch, decision, recipients, compost_facilities)
                 evaluations.append((batch, row["updated_at"], decision))
 
                 if previous_action != decision.action:

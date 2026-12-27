@@ -23,7 +23,7 @@ This folder contains the Event-Driven / Flow-Based JavaScript UI and orchestrati
 ## Included Flows
 
 1. **Flow 1 — Food Batch Entry:**
-   - Dashboard Form (`item_name`, `category`, `weight_kg`, `hours_to_expiry`, `storage_temp_c`, `halal`, `allergens`, `donor_name`).
+   - The form collects the batch details, donor, halal status and allergens. The optional **Sealed packaging** and **Contamination reported** checkboxes default to off. Reported contamination always triggers `DISCARD`. Sealed packaging prevents composting if the batch fails the expiry or temperature check.
    - JavaScript `function` node validates inputs (rejects blank names, `weight_kg <= 0`, or invalid category) and normalizes comma-separated allergens into a lowercase JSON array.
    - Sends `POST http://localhost:8000/api/batches`, displays an immediate toast + decision card, and triggers a dashboard refresh.
 2. **Flow 2 — Live Inventory & Status Updates:**

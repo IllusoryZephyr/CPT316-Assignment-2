@@ -38,6 +38,8 @@ class FoodBatch(ABC):
         batch_id: Optional[int] = None,
         status: str = "PENDING",
         created_at: Optional[str] = None,
+        sealed: bool = False,
+        contaminated: bool = False,
     ) -> None:
         self._batch_id = batch_id
         self._item_name = item_name.strip()
@@ -46,6 +48,8 @@ class FoodBatch(ABC):
         self._hours_to_expiry = float(hours_to_expiry)
         self._storage_temp_c = float(storage_temp_c)
         self._halal = bool(halal)
+        self._sealed = sealed
+        self._contaminated = contaminated
         self._allergens = [a.strip().lower() for a in allergens if a.strip()]
         self._donor_name = donor_name.strip()
         self.status = status
@@ -84,6 +88,14 @@ class FoodBatch(ABC):
         return self._halal
 
     @property
+    def sealed(self) -> bool:
+        return self._sealed
+
+    @property
+    def contaminated(self) -> bool:
+        return self._contaminated
+
+    @property
     def allergens(self) -> list[str]:
         return list(self._allergens)
 
@@ -109,7 +121,8 @@ class FoodBatch(ABC):
     def advance_time(self, hours: float) -> float:
         """Decrement remaining shelf life as simulated time passes."""
         remaining = Decimal(str(self._hours_to_expiry)) - Decimal(str(hours))
-        self._hours_to_expiry = float(remaining)
+        # Keep already-expired records inside the shared API range.
+        self._hours_to_expiry = max(-720.0, float(remaining))
         return self._hours_to_expiry
 
     @abstractmethod
@@ -125,6 +138,8 @@ class FoodBatch(ABC):
             "hours_to_expiry": self._hours_to_expiry,
             "storage_temp_c": self._storage_temp_c,
             "halal": self._halal,
+            "sealed": self._sealed,
+            "contaminated": self._contaminated,
             "allergens": list(self._allergens),
             "donor_name": self._donor_name,
             "risk_score": self.calculate_risk_score(),
@@ -140,6 +155,8 @@ class FoodBatch(ABC):
             "hours_to_expiry": round(self._hours_to_expiry, 2),
             "storage_temp_c": round(self._storage_temp_c, 2),
             "halal": self._halal,
+            "sealed": self._sealed,
+            "contaminated": self._contaminated,
             "allergens": list(self._allergens),
             "donor_name": self._donor_name,
             "risk_score": round(self.calculate_risk_score(), 2),
@@ -152,7 +169,7 @@ class CookedFoodBatch(FoodBatch):
     """Prepared meals with strict cold-chain (<=5C) or hot-hold (>=60C) rules."""
 
     def calculate_risk_score(self) -> float:
-        if self._hours_to_expiry <= 0:
+        if self.contaminated or self._hours_to_expiry <= 0:
             return 100.0
         # Temperature danger zone (5C < T < 60C) rapidly increases microbial risk
         if 5.0 < self._storage_temp_c < 60.0:
@@ -166,7 +183,7 @@ class DairyFoodBatch(FoodBatch):
     """Chilled dairy products sensitive to temperatures above 4C."""
 
     def calculate_risk_score(self) -> float:
-        if self._hours_to_expiry <= 0:
+        if self.contaminated or self._hours_to_expiry <= 0:
             return 100.0
         if self._storage_temp_c > 4.0:
             excess = min(30.0, (self._storage_temp_c - 4.0) * 3.0)
@@ -179,7 +196,7 @@ class FreshProduceBatch(FoodBatch):
     """Fruits and vegetables with moderate ambient tolerance (<=15C)."""
 
     def calculate_risk_score(self) -> float:
-        if self._hours_to_expiry <= 0:
+        if self.contaminated or self._hours_to_expiry <= 0:
             return 100.0
         temp_penalty = max(0.0, (self._storage_temp_c - 15.0) * 3.5)
         urgency = max(0.0, (24.0 - self._hours_to_expiry) / 24.0) * 50.0
@@ -190,7 +207,7 @@ class PackagedFoodBatch(FoodBatch):
     """Shelf-stable or sealed packaged goods with lower baseline spoilage risk."""
 
     def calculate_risk_score(self) -> float:
-        if self._hours_to_expiry <= 0:
+        if self.contaminated or self._hours_to_expiry <= 0:
             return 100.0
         temp_penalty = max(0.0, (self._storage_temp_c - 35.0) * 2.5)
         urgency = max(0.0, (48.0 - self._hours_to_expiry) / 48.0) * 40.0
@@ -217,6 +234,8 @@ def create_food_batch(
     batch_id: Optional[int] = None,
     status: str = "PENDING",
     created_at: Optional[str] = None,
+    sealed: bool = False,
+    contaminated: bool = False,
 ) -> FoodBatch:
     """Factory function instantiating the appropriate FoodBatch subclass."""
     normalized_cat = category.strip().lower()
@@ -237,6 +256,8 @@ def create_food_batch(
         batch_id=batch_id,
         status=status,
         created_at=created_at,
+        sealed=sealed,
+        contaminated=contaminated,
     )
 
 
@@ -322,6 +343,8 @@ class FoodBatchCreate(BaseModel):
     hours_to_expiry: float = Field(..., ge=-720, le=8760)
     storage_temp_c: float = Field(..., ge=-50, le=150)
     halal: bool = True
+    sealed: bool = False
+    contaminated: bool = False
     allergens: list[str] = Field(default_factory=list)
     donor_name: str = Field(..., min_length=1, max_length=120)
 

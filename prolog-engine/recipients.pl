@@ -1,5 +1,6 @@
 :- module(recipients, [
     default_recipients/1,
+    default_compost_facilities/1,
     compost_facility/2,
     max_safe_temp/2,
     min_hot_hold_temp/2,
@@ -17,15 +18,23 @@ is provided for standalone plunit testing.
 
 %% default_recipients(-RecipientList) is det.
 %
-%  Reference list of recipient(Name, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens)
+%  Reference list of recipient(Name, NeedsHalal, HasColdStorage, MaxCapacityKg,
+%  CurrentLoadKg, BlockedAllergens)
 %  used by unit tests.
 default_recipients([
-    recipient('USM Student Food Bank',    true,  true,  15.0, [peanuts, tree_nuts]),
-    recipient('Penang Soup Kitchen',      true,  true,  20.0, [shellfish]),
-    recipient('Komtar Community Shelter', false, true,  25.0, [shellfish, pork]),
-    recipient('Sunshine Elderly Home',    true,  true,  12.0, [peanuts, dairy]),
-    recipient('Desasiswa Dry Pantry',     true,  false, 30.0, [])
+    recipient('USM Student Food Bank',    true,  true,  15.0, 0.0, [peanuts, tree_nuts]),
+    recipient('Penang Soup Kitchen',      true,  true,  20.0, 0.0, [shellfish]),
+    recipient('Komtar Community Shelter', false, true,  25.0, 0.0, [shellfish, pork]),
+    recipient('Sunshine Elderly Home',    true,  true,  12.0, 0.0, [peanuts, dairy]),
+    recipient('Desasiswa Dry Pantry',     true,  false, 30.0, 0.0, [])
 ]).
+
+%% default_compost_facilities(-FacilityList) is det.
+%
+%  Reference facilities used by standalone rule tests. The HTTP service
+%  receives live facilities from SQLite when the backend is running.
+default_compost_facilities(Facilities) :-
+    findall(compost_facility(Name, Max, 0.0), compost_facility(Name, Max), Facilities).
 
 %% compost_facility(+Name, +MaxCapacityKg) is det.
 %

@@ -1,17 +1,19 @@
 """End-to-End Integration Test Suite for Food Redistribution & Expiry Rule Engine.
 
-Covers all 8 required QA test cases across FastAPI (port 8000) and SWI-Prolog (port 8080),
-plus status update and summary aggregation verification.
+Tests FastAPI, SQLite and the live SWI-Prolog rule server.
 
 Usage:
-    python tests/test_e2e.py
+    python tests/test_e2e.py --isolated  # in-process FastAPI and a temporary database
+    python tests/test_e2e.py             # writes to the running backend
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 
@@ -25,10 +27,16 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 
-def run_tests() -> int:
+def run_tests(*, isolated: bool = False) -> int:
     results: list[tuple[str, str, str, str]] = []
+    if isolated:
+        from fastapi.testclient import TestClient
+        import main
+        backend = TestClient(main.app)
+    else:
+        backend = httpx.Client(base_url=BASE_URL, timeout=10.0)
 
-    with httpx.Client(base_url=BASE_URL, timeout=10.0) as client:
+    with backend as client:
         # Pre-check health
         health = client.get("/health")
         assert health.status_code == 200, f"Backend unhealthy: {health.text}"
@@ -211,6 +219,14 @@ def run_tests() -> int:
             assert d9_match["action"] == "DONATE", d9_match
             assert d9_match["matched_recipient"] == "Penang Bulk Relief", d9_match
 
+            # Re-evaluation keeps its own slot. A second batch cannot use it.
+            repeat = client.post(f"/api/batches/{d9_match['id']}/re-evaluate")
+            assert repeat.status_code == 200 and repeat.json()["action"] == "DONATE", repeat.text
+            overflow = client.post("/api/batches", json=tc5_payload)
+            assert overflow.status_code == 201 and overflow.json()["action"] == "DISCOUNT", overflow.text
+            collected = client.patch(f"/api/batches/{d9_match['id']}/status", json={"status": "COLLECTED"})
+            assert collected.status_code == 200, collected.text
+
             # Update Penang Bulk Relief to block peanuts
             rec_patch = client.patch(
                 f"/api/recipients/{rec_id}",
@@ -233,6 +249,44 @@ def run_tests() -> int:
 
         results.append(("TC-9", "Dynamic recipient CRUD + Prolog", "DONATE -> Edit -> DISCOUNT -> Delete", "All 4 CRUD stages -> PASS"))
 
+        # TC-10: Only the new site can hold a 115 kg batch. The next one must be discarded.
+        site = client.post("/api/recipients", json={
+            "name": "QA Compost Site", "recipient_type": "COMPOST", "max_capacity_kg": 115.0,
+        })
+        assert site.status_code == 201, site.text
+        try:
+            organic = tc3_payload | {"weight_kg": 115.0}
+            first = client.post("/api/batches", json=organic)
+            assert first.status_code == 201 and first.json()["matched_recipient"] == "QA Compost Site", first.text
+            repeat = client.post(f"/api/batches/{first.json()['id']}/re-evaluate")
+            assert repeat.status_code == 200 and repeat.json()["action"] == "COMPOST", repeat.text
+            second = client.post("/api/batches", json=organic)
+            assert second.status_code == 201 and second.json()["action"] == "DISCARD", second.text
+            assert "capacity" in second.json()["reason"], second.text
+        finally:
+            deleted = client.delete(f"/api/recipients/{site.json()['id']}")
+            assert deleted.status_code == 200, deleted.text
+        results.append(("TC-10", "Compost at exact capacity", "COMPOST then DISCARD", "PASS"))
+
+        # TC-11: A saved condition must survive the round trip through SQLite.
+        for field, payload in (("contaminated", tc1_payload), ("sealed", tc3_payload)):
+            saved = client.post("/api/batches", json=payload | {field: True})
+            assert saved.status_code == 201 and saved.json()["action"] == "DISCARD", saved.text
+            repeat = client.post(f"/api/batches/{saved.json()['id']}/re-evaluate")
+            assert repeat.status_code == 200 and repeat.json()[field] is True, repeat.text
+            assert repeat.json()["action"] == "DISCARD", repeat.text
+        results.append(("TC-11", "Contaminated or unsafe sealed food", "DISCARD on re-evaluation", "PASS"))
+
+        # TC-12: Exercise the real Prolog JSON handler independently of Pydantic.
+        with httpx.Client(base_url=PROLOG_URL, timeout=5.0) as prolog:
+            bad = tc1_payload | {"risk_score": 101, "recipients": []}
+            invalid = prolog.post("/evaluate", json=bad)
+            assert invalid.status_code == 400 and "risk_score" in invalid.json()["detail"], invalid.text
+            malformed = prolog.post("/evaluate", content=b"{", headers={"Content-Type": "application/json"})
+            assert malformed.status_code == 400, malformed.text
+            assert malformed.json()["error_code"] == "INVALID_REQUEST", malformed.text
+        results.append(("TC-12", "Invalid Prolog input and JSON", "HTTP 400 INVALID_REQUEST", "PASS"))
+
     # TC-8: Prolog server unavailable -> graceful 503 PROLOG_UNAVAILABLE error
     from fastapi.testclient import TestClient
     import main as backend_main
@@ -244,8 +298,8 @@ def run_tests() -> int:
             db=backend_main.db_manager,
             rule_client=RuleEngineClient(base_url="http://127.0.0.1:18089", timeout=0.5),
         )
-        tc = TestClient(backend_main.app)
-        r8 = tc.post("/api/batches", json=tc1_payload)
+        with TestClient(backend_main.app) as tc:
+            r8 = tc.post("/api/batches", json=tc1_payload)
         assert r8.status_code == 503, f"Expected 503, got {r8.status_code}: {r8.text}"
         err_body = r8.json()
         assert err_body["error_code"] == "PROLOG_UNAVAILABLE", err_body
@@ -263,4 +317,11 @@ def run_tests() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_tests())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--isolated", action="store_true", help="Use a temporary local FastAPI database.")
+    args = parser.parse_args()
+    # Only the in-process backend (including TC-8) sees this database.
+    with TemporaryDirectory() as temp_dir:
+        os.environ["FOOD_DB_PATH"] = str(Path(temp_dir) / "e2e.db")
+        os.environ["PROLOG_URL"] = PROLOG_URL
+        raise SystemExit(run_tests(isolated=args.isolated))

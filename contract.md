@@ -26,24 +26,26 @@ This document locks down the shared interfaces, ports, JSON payloads, SQLite sch
   "hours_to_expiry": 3.0,
   "storage_temp_c": 5.0,
   "halal": true,
+  "sealed": false,
+  "contaminated": false,
   "allergens": ["peanuts", "egg"],
   "donor_name": "Desasiswa Cafe A"
 }
 ```
 
 **Field Constraints:**
-- `item_name`: `string`, non-empty (trimmed).
+- `item_name` and `donor_name` must each contain 1–120 characters after trimming.
 - `category`: `string`, one of `"cooked"`, `"dairy"`, `"produce"`, `"packaged"` (normalized to lowercase).
-- `weight_kg`: `number` (`> 0`).
-- `hours_to_expiry`: `number` (can be `<= 0` for already-expired items).
+- `weight_kg` must be greater than zero and at most 5000.
+- `hours_to_expiry` ranges from −720 to 8760. A value of zero or less means expired. Simulated time stops counting at −720 for each expired batch.
 - `storage_temp_c`: `number` (`-50.0` to `150.0`).
 - `halal`: `boolean`.
+- `sealed` and `contaminated` are optional booleans. Both default to false for earlier clients and stored batches. Reported contamination always triggers `DISCARD`. A sealed or packaged batch that fails an expiry or temperature check also goes to `DISCARD`.
 - `allergens`: `array[string]` (normalized to lowercase, e.g., `["peanuts", "egg"]`).
-- `donor_name`: `string`, non-empty (trimmed).
 
 ### 2.2 Python → SWI-Prolog (`POST /evaluate`)
 
-Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) computed polymorphically by Python's `FoodBatch` subclass, and `recipients` (required array of active `CHARITY` recipients loaded from SQLite):
+Python adds the required `risk_score` (0–100) calculated by each `FoodBatch` subclass and the current charity and compost lists from SQLite. The score is advisory. The Prolog rules decide eligibility using the actual batch fields.
 
 ```json
 {
@@ -53,20 +55,49 @@ Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) compute
   "hours_to_expiry": 3.0,
   "storage_temp_c": 5.0,
   "halal": true,
+  "sealed": false,
+  "contaminated": false,
   "allergens": ["peanuts", "egg"],
   "donor_name": "Desasiswa Cafe A",
-  "risk_score": 65.0,
+  "risk_score": 52.5,
   "recipients": [
     {
       "name": "USM Student Food Bank",
       "needs_halal": true,
       "has_cold_storage": true,
       "max_capacity_kg": 15.0,
+      "current_load_kg": 0.0,
       "blocked_allergens": ["peanuts", "tree_nuts"]
+    },
+    {
+      "name": "Penang Soup Kitchen",
+      "needs_halal": true,
+      "has_cold_storage": true,
+      "max_capacity_kg": 20.0,
+      "current_load_kg": 0.0,
+      "blocked_allergens": ["shellfish"]
+    }
+  ],
+  "compost_facilities": [
+    {
+      "name": "USM Campus Compost Centre",
+      "max_capacity_kg": 100.0,
+      "current_load_kg": 0.0
     }
   ]
 }
 ```
+
+Both destination types must satisfy `weight_kg + current_load_kg <= max_capacity_kg`.
+The maximum must be positive and at most 10,000 kg. An omitted load defaults to zero.
+Prolog tries destinations in list order. An empty `compost_facilities` array disables composting.
+Omitting the array selects the default facility for older clients. The backend always sends both arrays.
+
+Only a pending batch's latest donation or compost decision reserves space.
+Reservations follow the recipient ID through renames. The audit history keeps the name used at evaluation.
+Re-evaluating a batch excludes its old assignment. Simulations rebuild all pending loads in
+order of earliest expiry, then lowest batch ID. Before committing, SQLite checks that the
+selected destinations still have capacity. Collection, cancellation and completion free the space.
 
 ### 2.3 SWI-Prolog → Python → Node-RED (Decision Response)
 
@@ -75,14 +106,14 @@ Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) compute
   "action": "DONATE",
   "priority": "HIGH",
   "matched_recipient": "Penang Soup Kitchen",
-  "reason": "Safe cooked food within 6.0h window; matches halal, cold-storage, capacity, and allergen requirements."
+  "reason": "Safe cooked food within 6.0h window (3.0h left) meets halal, cold-storage, capacity, and allergen requirements for Penang Soup Kitchen."
 }
 ```
 
 **Allowed Values:**
 - `action`: `"DONATE"` | `"DISCOUNT"` | `"COMPOST"` | `"DISCARD"`
 - `priority`: `"HIGH"` | `"MEDIUM"` | `"LOW"`
-- `matched_recipient`: `string` (recipient name, `"Campus Discount Corner"`, `"USM Campus Compost Centre"`, or `"None"`)
+- `matched_recipient`: `string` (recipient name, `"Campus Discount Corner"`, compost facility name, or `"None"`)
 - `reason`: `string` (human-readable explanation of the rule that fired)
 
 ---
@@ -113,27 +144,32 @@ Same core fields as above, plus `risk_score` (`number`, `0.0`–`100.0`) compute
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Health check (`{"status": "ok", ...}`) |
-| `POST` | `/evaluate` | Evaluate `food(Category, WeightKg, Hours, Temp, Halal, Allergens, RiskScore)` against `RecipientList` via `decide_action/6` |
+| `POST` | `/evaluate` | Validate the JSON payload and evaluate `food(Category, WeightKg, Hours, Temp, Halal, Allergens, RiskScore, Sealed, Contaminated)` via `decide_action/7` |
 
 Core exported predicates:
 - `recipients:default_recipients(RecipientList)`
+- `recipients:default_compost_facilities(FacilityList)`
 - `rules:unsafe_food(Category, Hours, Temp)`
 - `rules:compostable(Category)`
 - `rules:eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName)`
-- `rules:decide_action(FoodTerm, RecipientList, Action, Priority, MatchedRecipient, Reason)`
+- `server:validate_request(Dict, Food, Charities, Facilities)`
+- `rules:decide_action(Food, Charities, Facilities, Action, Priority, Name, Reason)`. The six-argument version omits `Facilities` and uses the default. Both accept the original seven-field food term with the flags defaulted to false.
 
 ---
 
 ## 5. SQLite Tables (`python-backend/food_redistribution.db`)
 
-1. **`food_batches`**: `id`, `item_name`, `category`, `weight_kg`, `hours_to_expiry`, `storage_temp_c`, `halal`, `allergens_json`, `donor_name`, `risk_score`, `status`, `created_at`, `updated_at`
-2. **`decisions`**: `id`, `batch_id` (FK), `action`, `priority`, `matched_recipient`, `reason`, `evaluated_at`
+1. **`food_batches`**: `id`, `item_name`, `category`, `weight_kg`, `hours_to_expiry`, `storage_temp_c`, `halal`, `sealed`, `contaminated`, `allergens_json`, `donor_name`, `risk_score`, `status`, `created_at`, `updated_at`
+2. **`decisions`**: `id`, `batch_id` (FK), `action`, `priority`, `matched_recipient`, `recipient_id` (nullable FK), `reason`, `evaluated_at`
 3. **`recipients`**: `id`, `name`, `needs_halal`, `has_cold_storage`, `max_capacity_kg`, `blocked_allergens_json`, `recipient_type`
 
 ---
 
 ## 6. HTTP Error Contract
 
+- **`400 Bad Request`** from Prolog returns `{"error_code":"INVALID_REQUEST","detail":"..."}` for malformed JSON or invalid evaluation fields.
+- **`409 Conflict`** from FastAPI returns `BATCH_CHANGED` if a batch or recipient's available capacity changes during evaluation. The transaction rolls back.
+- **`502 Bad Gateway`** from FastAPI returns `PROLOG_INVALID_RESPONSE` for an upstream rejection or unusable decision.
 - **`422 Unprocessable Entity`**: Invalid input payload (e.g., `weight_kg <= 0`, empty `item_name`, unknown `category`).
 - **`404 Not Found`**: Batch ID does not exist.
 - **`503 Service Unavailable`**: SWI-Prolog rule server is unreachable or timed out:

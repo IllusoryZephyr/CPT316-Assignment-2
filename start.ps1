@@ -64,7 +64,14 @@ if (Test-Path $PidFile) {
 
 # 1. SWI-Prolog Rule Engine (Port 8080)
 $swiplCmd = Get-Command swipl -ErrorAction SilentlyContinue
+$swiplPath = if ($swiplCmd) { $swiplCmd.Source } else { $null }
 if (-not $swiplCmd) {
+    $scoopSwipl = Join-Path $env:USERPROFILE "scoop\shims\swipl.exe"
+    if (Test-Path $scoopSwipl) {
+        $swiplPath = $scoopSwipl
+    }
+}
+if (-not $swiplPath) {
     throw "SWI-Prolog ('swipl') was not found on PATH. Please install SWI-Prolog first."
 }
 
@@ -72,7 +79,7 @@ if (Test-PortListening -Port 8080) {
     Write-Host "[SKIP] SWI-Prolog already listening on port 8080." -ForegroundColor Yellow
 } else {
     Write-Host "[START] Starting SWI-Prolog Rule Engine (port 8080)..."
-    $prologProc = Start-Process -FilePath $swiplCmd.Source `
+    $prologProc = Start-Process -FilePath $swiplPath `
         -ArgumentList "prolog-engine/server.pl" `
         -WorkingDirectory $Root `
         -WindowStyle Hidden `

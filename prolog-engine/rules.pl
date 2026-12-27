@@ -3,7 +3,8 @@
     unsafe_reason/4,
     compostable/1,
     eligible_recipient/6,
-    decide_action/6
+    decide_action/6,
+    decide_action/7
 ]).
 
 :- use_module(recipients).
@@ -74,70 +75,97 @@ cold_storage_compatible(Category, true) :-
 cold_storage_compatible(Category, _) :-
     \+ requires_cold_storage(Category).
 
-%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, +RecipientList, -RecipientName) is nondet.
-%
-%  Unifies with each recipient in RecipientList satisfying halal,
-%  cold-storage, capacity, and allergen-exclusion constraints.
-eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName) :-
-    member(recipient(RecipientName, NeedsHalal, HasColdStorage, MaxCapacityKg, BlockedAllergens), RecipientList),
+%% eligible_recipient(+Category, +WeightKg, +Halal, +Allergens, +Recipients, -Name) is nondet.
+%  Backtracking tries the next charity whenever one of the constraints fails.
+eligible_recipient(Category, Weight, Halal, Allergens, Recipients, Name) :-
+    member(Recipient, Recipients),
+    recipient_data(Recipient, Name, NeedsHalal, Cold, Max, Load, Blocked),
     halal_compatible(NeedsHalal, Halal),
-    cold_storage_compatible(Category, HasColdStorage),
-    WeightKg =< MaxCapacityKg,
-    \+ (member(Allergen, Allergens), member(Allergen, BlockedAllergens)).
+    cold_storage_compatible(Category, Cold),
+    has_capacity(Weight, Load, Max),
+    \+ (member(Allergen, Allergens), memberchk(Allergen, Blocked)).
+
+% Legacy standalone facts omit the load.
+recipient_data(recipient(Name, H, C, Max, Load, Blocked), Name, H, C, Max, Load, Blocked).
+recipient_data(recipient(Name, H, C, Max, Blocked), Name, H, C, Max, 0.0, Blocked).
+
+eligible_compost_facility(Weight, Facilities, Name) :-
+    member(Facility, Facilities),
+    facility_data(Facility, Name, Max, Load),
+    has_capacity(Weight, Load, Max).
+
+facility_data(compost_facility(Name, Max, Load), Name, Max, Load).
+facility_data(compost_facility(Name, Max), Name, Max, 0.0).
+
+% Compare decimal weights without rejecting exact fits such as 0.1 + 0.2 kg.
+has_capacity(Weight, Load, Max) :-
+    Weight > 0,
+    Load >= 0,
+    rationalize(Weight) + rationalize(Load) =< rationalize(Max).
 
 %% urgent_expiry(+Category, +Hours) is semidet.
 urgent_expiry(Category, Hours) :-
     urgent_window(Category, MaxHours),
     Hours =< MaxHours.
 
-%% decide_action(+FoodTerm, +RecipientList, -Action, -Priority, -MatchedRecipient, -Reason) is det.
-%
-%  FoodTerm = food(Category, WeightKg, Hours, Temp, Halal, Allergens, RiskScore).
-%  Priority order:
-%    1. Unsafe + compostable       -> COMPOST  (HIGH)
-%    2. Unsafe + non-compostable   -> DISCARD  (HIGH)
-%    3. Safe + urgent + eligible   -> DONATE   (HIGH)
-%    4. Safe + urgent + no match   -> DISCOUNT (MEDIUM)
-%    5. Safe + non-urgent          -> DISCOUNT (LOW)
+%% decide_action(+Food, +Charities, -Action, -Priority, -Name, -Reason) is det.
+%  Standalone callers may omit the facility list and the two condition flags.
+decide_action(Food, Charities, Action, Priority, Name, Reason) :-
+    default_compost_facilities(Facilities),
+    decide_action(Food, Charities, Facilities, Action, Priority, Name, Reason).
 
-% 1. Unsafe + Compostable -> COMPOST
-decide_action(food(Category, _WeightKg, Hours, Temp, _Halal, _Allergens, _RiskScore),
-              _RecipientList, 'COMPOST', 'HIGH', CompostSite, Reason) :-
-    unsafe_food(Category, Hours, Temp),
-    compostable(Category), !,
-    compost_facility(CompostSite, _),
-    unsafe_reason(Category, Hours, Temp, UnsafeMsg),
-    format(string(Reason), '~w Organic item routed to ~w.', [UnsafeMsg, CompostSite]).
+%% decide_action(+Food, +Charities, +Facilities, -Action, -Priority, -Name, -Reason) is det.
+%  Resolve the highest-priority rule before unifying the requested outputs.
+%  Even a query with Action already bound cannot bypass the safety rules.
+decide_action(Food, Charities, Facilities, Action, Priority, Name, Reason) :-
+    batch_fields(Food, Batch, Sealed, Contaminated),
+    Batch = food(Category, Weight, _, _, _, _, _),
+    max_safe_temp(Category, _),
+    Weight > 0,
+    route(Batch, Sealed, Contaminated, Charities, Facilities, Decision),
+    Decision = decision(Action, Priority, Name, Reason).
 
-% 2. Unsafe + Non-compostable -> DISCARD
-decide_action(food(Category, _WeightKg, Hours, Temp, _Halal, _Allergens, _RiskScore),
-              _RecipientList, 'DISCARD', 'HIGH', 'None', Reason) :-
-    unsafe_food(Category, Hours, Temp),
-    \+ compostable(Category), !,
-    unsafe_reason(Category, Hours, Temp, UnsafeMsg),
-    format(string(Reason), '~w Non-compostable item must be safely discarded.', [UnsafeMsg]).
+batch_fields(food(C, W, H, T, Halal, A, R), food(C, W, H, T, Halal, A, R), false, false).
+batch_fields(food(C, W, H, T, Halal, A, R, S, X), food(C, W, H, T, Halal, A, R), S, X).
 
-% 3. Safe + Urgent + Eligible Recipient -> DONATE
-decide_action(food(Category, WeightKg, Hours, _Temp, Halal, Allergens, _RiskScore),
-              RecipientList, 'DONATE', 'HIGH', RecipientName, Reason) :-
+% Reported contamination takes precedence over temperature, expiry and capacity.
+route(_, _, true, _, _, decision('DISCARD', 'HIGH', 'None', Reason)) :- !,
+    Reason = "Reported contamination excludes this batch from redistribution and composting.".
+
+route(food(Category, Weight, Hours, Temp, _, _, _), Sealed, false, _, Facilities, Decision) :-
+    unsafe_food(Category, Hours, Temp), !,
+    unsafe_reason(Category, Hours, Temp, Why),
+    unsafe_destination(Sealed, Category, Weight, Facilities, Why, Decision).
+
+route(food(Category, Weight, Hours, _, Halal, Allergens, _), _, false, Charities, _,
+      decision('DONATE', 'HIGH', Name, Reason)) :-
     urgent_expiry(Category, Hours),
-    eligible_recipient(Category, WeightKg, Halal, Allergens, RecipientList, RecipientName), !,
-    urgent_window(Category, WindowH),
+    eligible_recipient(Category, Weight, Halal, Allergens, Charities, Name), !,
+    urgent_window(Category, Window),
     format(string(Reason),
-        'Safe ~w food within ~1fh window (~1fh left); matches halal, cold-storage, capacity, and allergen requirements for ~w.',
-        [Category, WindowH, Hours, RecipientName]).
+        'Safe ~w food within ~1fh window (~1fh left) meets halal, cold-storage, capacity, and allergen requirements for ~w.',
+        [Category, Window, Hours, Name]).
 
-% 4. Safe + Urgent + No Eligible Recipient -> DISCOUNT (MEDIUM)
-decide_action(food(Category, WeightKg, Hours, _Temp, _Halal, _Allergens, _RiskScore),
-              _RecipientList, 'DISCOUNT', 'MEDIUM', 'Campus Discount Corner', Reason) :-
+route(food(Category, Weight, Hours, _, _, _, _), _, false, _, _,
+      decision('DISCOUNT', 'MEDIUM', 'Campus Discount Corner', Reason)) :-
     urgent_expiry(Category, Hours), !,
     format(string(Reason),
-        'Safe ~w food (~1f kg, ~1fh left), but no charity matched all halal/cold-storage/capacity/allergen constraints; marked down for quick sale.',
-        [Category, WeightKg, Hours]).
+        'No charity met all requirements for this ~w kg ~w batch with ~1fh left. Discount for quick sale.',
+        [Weight, Category, Hours]).
 
-% 5. Safe + Long Shelf Life -> DISCOUNT (LOW)
-decide_action(food(Category, _WeightKg, Hours, _Temp, _Halal, _Allergens, RiskScore),
-              _RecipientList, 'DISCOUNT', 'LOW', 'Campus Discount Corner', Reason) :-
+route(food(Category, _, Hours, _, _, _, Risk), _, false, _, _,
+      decision('DISCOUNT', 'LOW', 'Campus Discount Corner', Reason)) :-
     format(string(Reason),
-        'Safe ~w food with ample shelf life (~1fh remaining, risk score ~1f); offered at Campus Discount Corner.',
-        [Category, Hours, RiskScore]).
+        'Safe ~w food has ample shelf life (~1fh remaining, risk score ~1f). Offer at Campus Discount Corner.',
+        [Category, Hours, Risk]).
+
+unsafe_destination(true, _, _, _, Why, decision('DISCARD', 'HIGH', 'None', Reason)) :- !,
+    format(string(Reason), '~w Sealed items are excluded from composting.', [Why]).
+unsafe_destination(false, Category, _, _, Why, decision('DISCARD', 'HIGH', 'None', Reason)) :-
+    \+ compostable(Category), !,
+    format(string(Reason), '~w Non-compostable item must be discarded.', [Why]).
+unsafe_destination(false, _, Weight, Facilities, Why, decision('COMPOST', 'HIGH', Site, Reason)) :-
+    eligible_compost_facility(Weight, Facilities, Site), !,
+    format(string(Reason), '~w Organic item routed to ~w.', [Why, Site]).
+unsafe_destination(false, _, _, _, Why, decision('DISCARD', 'HIGH', 'None', Reason)) :-
+    format(string(Reason), '~w No compost facility has enough remaining capacity.', [Why]).

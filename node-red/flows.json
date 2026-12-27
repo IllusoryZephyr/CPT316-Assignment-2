@@ -405,6 +405,20 @@
         "rows": null
       },
       {
+        "label": "Sealed packaging",
+        "key": "sealed",
+        "type": "checkbox",
+        "required": false,
+        "rows": null
+      },
+      {
+        "label": "Contamination reported",
+        "key": "contaminated",
+        "type": "checkbox",
+        "required": false,
+        "rows": null
+      },
+      {
         "label": "Allergens (comma-separated, e.g. peanuts, egg)",
         "key": "allergens",
         "type": "text",
@@ -426,6 +440,8 @@
       "hours_to_expiry": "",
       "storage_temp_c": "",
       "halal": false,
+      "sealed": false,
+      "contaminated": false,
       "allergens": "",
       "donor_name": ""
     },
@@ -452,7 +468,7 @@
     "type": "function",
     "z": "tab_flow1",
     "name": "Validate & Normalize Payload",
-    "func": "const raw = msg.payload || {};\nconst validCategories = ['cooked', 'dairy', 'produce', 'packaged'];\n\nconst itemName = String(raw.item_name || '').trim();\nconst donorName = String(raw.donor_name || '').trim();\nconst category = String(raw.category || '').trim().toLowerCase();\nconst weightKg = Number(raw.weight_kg);\nconst hoursToExpiry = Number(raw.hours_to_expiry);\nconst storageTempC = Number(raw.storage_temp_c);\nconst halal = Boolean(raw.halal);\nconst allergens = String(raw.allergens || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);\n\nconst errors = [];\nif (!itemName) errors.push('Item Name is required.');\nif (!donorName) errors.push('Donor Name is required.');\nif (!validCategories.includes(category)) errors.push('Category must be cooked, dairy, produce, or packaged.');\nif (!Number.isFinite(weightKg) || weightKg <= 0) errors.push('Weight (kg) must be greater than 0.');\nif (!Number.isFinite(hoursToExpiry)) errors.push('Hours to Expiry must be a number.');\nif (!Number.isFinite(storageTempC)) errors.push('Storage Temp (C) must be a number.');\n\nif (errors.length > 0) {\n    msg.payload = errors.join(' ');\n    return [null, msg];\n}\n\nmsg.payload = {\n    item_name: itemName,\n    category: category,\n    weight_kg: weightKg,\n    hours_to_expiry: hoursToExpiry,\n    storage_temp_c: storageTempC,\n    halal: halal,\n    allergens: allergens,\n    donor_name: donorName\n};\nreturn [msg, null];",
+    "func": "const raw = msg.payload || {};\nconst validCategories = ['cooked', 'dairy', 'produce', 'packaged'];\n\nconst itemName = String(raw.item_name || '').trim();\nconst donorName = String(raw.donor_name || '').trim();\nconst category = String(raw.category || '').trim().toLowerCase();\nconst weightKg = Number(raw.weight_kg);\nconst hoursToExpiry = Number(raw.hours_to_expiry);\nconst storageTempC = Number(raw.storage_temp_c);\nconst checked = v => v === true || v === 'true' || v === 1;\nconst halal = checked(raw.halal);\nconst allergens = String(raw.allergens || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);\n\nconst errors = [];\nif (!itemName) errors.push('Item Name is required.');\nif (!donorName) errors.push('Donor Name is required.');\nif (!validCategories.includes(category)) errors.push('Category must be cooked, dairy, produce, or packaged.');\nif (!Number.isFinite(weightKg) || weightKg <= 0) errors.push('Weight (kg) must be greater than 0.');\nif (!Number.isFinite(hoursToExpiry)) errors.push('Hours to Expiry must be a number.');\nif (!Number.isFinite(storageTempC)) errors.push('Storage Temp (C) must be a number.');\n\nif (errors.length > 0) {\n    msg.payload = errors.join(' ');\n    return [null, msg];\n}\n\nmsg.payload = {\n    item_name: itemName,\n    category: category,\n    weight_kg: weightKg,\n    hours_to_expiry: hoursToExpiry,\n    storage_temp_c: storageTempC,\n    halal: halal,\n    sealed: checked(raw.sealed),\n    contaminated: checked(raw.contaminated),\n    allergens: allergens,\n    donor_name: donorName\n};\nreturn [msg, null];",
     "outputs": 2,
     "timeout": 0,
     "noerr": 0,

@@ -38,6 +38,7 @@ DECISION = {
     "matched_recipient": "USM Student Food Bank",
     "reason": "Fixture decision",
 }
+COMPOST = DECISION | {"action": "COMPOST", "matched_recipient": "USM Campus Compost Centre"}
 
 
 class MockRuleEngine(RuleEngineClient):
@@ -45,9 +46,14 @@ class MockRuleEngine(RuleEngineClient):
         super().__init__()
         self.transport = httpx.MockTransport(handler)
 
-    def evaluate(self, batch, client=None):
+    def evaluate(self, batch, recipients, client=None, *, compost_facilities=None):
         with httpx.Client(transport=self.transport) as mock_client:
-            return super().evaluate(batch, client=mock_client)
+            return super().evaluate(
+                batch,
+                recipients=recipients,
+                compost_facilities=compost_facilities,
+                client=mock_client,
+            )
 
 
 class BackendRegressionTests(unittest.TestCase):
@@ -224,7 +230,7 @@ class BackendRegressionTests(unittest.TestCase):
 
         def capture(request):
             received.append(json.loads(request.content))
-            return httpx.Response(200, json=DECISION)
+            return httpx.Response(200, json=COMPOST)
 
         self.service.rule_client = MockRuleEngine(capture)
         created = self.create_batch(weight_kg=15.001, hours_to_expiry=1.001, storage_temp_c=5.001)
@@ -240,6 +246,144 @@ class BackendRegressionTests(unittest.TestCase):
         self.assertEqual(received[1]["hours_to_expiry"], 1.001)
         self.assertAlmostEqual(received[2]["hours_to_expiry"], 0.001)
         self.assertAlmostEqual(self.snapshot()[0]["hours_to_expiry"], 0.001)
+
+    def test_recipient_load_is_included_in_prolog_payload(self):
+        self.create_batch()
+        received = []
+
+        def capture(request):
+            received.append(json.loads(request.content))
+            return httpx.Response(200, json=DECISION)
+
+        self.service.rule_client = MockRuleEngine(capture)
+        self.create_batch()
+
+        usm = next(
+            recipient
+            for recipient in received[0]["recipients"]
+            if recipient["name"] == "USM Student Food Bank"
+        )
+        self.assertEqual(usm["max_capacity_kg"], 15.0)
+        self.assertEqual(usm["current_load_kg"], 2.5)
+        self.assertEqual(received[0]["compost_facilities"][0]["current_load_kg"], 0.0)
+
+    def test_re_evaluation_excludes_itself_but_keeps_other_pending_assignments(self):
+        self.create_batch(weight_kg=1.001)
+        batch = self.create_batch(weight_kg=13.999)
+        received = []
+
+        def capture(request):
+            received.append(json.loads(request.content))
+            return httpx.Response(200, json=COMPOST)
+
+        self.service.rule_client = MockRuleEngine(capture)
+        self.service.re_evaluate_batch(batch["id"])
+        self.service.re_evaluate_batch(batch["id"])
+        for payload in received:
+            self.assertEqual(payload["recipients"][0]["current_load_kg"], 1.001)
+            self.assertEqual(payload["compost_facilities"][0]["current_load_kg"], 0.0)
+        self.assertEqual(self.db.get_compost_facilities_for_prolog()[0]["current_load_kg"], 13.999)
+        self.service.update_status(batch["id"], "COLLECTED")
+        self.assertEqual(self.db.get_compost_facilities_for_prolog()[0]["current_load_kg"], 0.0)
+
+    def test_simulation_releases_expiring_batch_before_reassigning_capacity(self):
+        self.create_batch(weight_kg=12.0, hours_to_expiry=1.0)
+        self.create_batch(weight_kg=3.0, hours_to_expiry=2.0)
+        received = []
+
+        def evaluate(request):
+            payload = json.loads(request.content)
+            received.append(payload)
+            return httpx.Response(200, json=COMPOST if payload["hours_to_expiry"] <= 0 else DECISION)
+
+        self.service.rule_client = MockRuleEngine(evaluate)
+        self.service.simulate_time_passing(hours=1.0)
+        self.assertEqual([r["hours_to_expiry"] for r in received], [0.0, 1.0])
+        self.assertEqual(received[1]["recipients"][0]["current_load_kg"], 0.0)
+        self.assertEqual(received[1]["compost_facilities"][0]["current_load_kg"], 12.0)
+        self.assertEqual(self.db.get_charity_recipients_for_prolog()[0]["current_load_kg"], 3.0)
+
+    def test_live_seed_ignores_replaced_data_and_reserves_only_pending_batches(self):
+        self.create_batch(weight_kg=15.0)
+        loads = []
+        demo = [
+            {"payload": PAYLOAD | {"weight_kg": weight}, "status": status}
+            for weight, status in [(4.5, "PENDING"), (8, "PENDING"), (1, "COLLECTED"), (2.5, "PENDING")]
+        ]
+
+        def capture(request):
+            loads.append(json.loads(request.content)["recipients"][0]["current_load_kg"])
+            return httpx.Response(200, json=DECISION)
+
+        rules = MockRuleEngine(capture)
+        with (
+            patch.object(rules, "health", return_value={"status": "ok"}),
+            patch.multiple(seed, DatabaseManager=lambda: self.db, RuleEngineClient=lambda: rules,
+                           DEMO_BATCHES=demo),
+        ):
+            seed.seed_database()
+        self.assertEqual(loads, [0.0, 4.5, 12.5, 12.5])
+
+    def test_concurrent_assignment_cannot_overbook_a_recipient(self):
+        def reserve_last_space(request):
+            self.create_batch(weight_kg=14.0)
+            return httpx.Response(200, json=DECISION)
+
+        response = self.post_batch(reserve_last_space)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error_code"], "BATCH_CHANGED")
+        self.assertEqual([batch["weight_kg"] for batch in self.snapshot()], [14.0])
+
+    def test_collected_batch_cannot_reclaim_capacity_already_reassigned(self):
+        first = self.create_batch(weight_kg=15.0)
+        self.service.update_status(first["id"], "COLLECTED")
+        self.create_batch()
+        with self.assertRaises(BatchChangedError):
+            self.service.update_status(first["id"], "PENDING")
+        self.assertEqual(self.service.get_batch(first["id"])["status"], "COLLECTED")
+
+    def test_flags_survive_re_evaluation_and_time_simulation(self):
+        received = []
+
+        def capture(request):
+            received.append(json.loads(request.content))
+            return httpx.Response(200, json=DECISION | {"action": "DISCARD", "matched_recipient": "None"})
+
+        self.service.rule_client = MockRuleEngine(capture)
+        batch = self.create_batch(sealed=True, contaminated=True, hours_to_expiry=-720)
+        self.service.re_evaluate_batch(batch["id"])
+        self.service.simulate_time_passing()
+        self.assertEqual(len(received), 3)
+        for payload in received:
+            self.assertTrue(payload["sealed"])
+            self.assertTrue(payload["contaminated"])
+            self.assertEqual(payload["risk_score"], 100.0)
+            self.assertEqual(payload["hours_to_expiry"], -720)
+
+    def test_existing_database_keeps_history_and_deleted_facilities(self):
+        batch = self.create_batch()
+        site = next(r for r in self.service.list_recipients() if r["recipient_type"] == "COMPOST")
+        self.service.delete_recipient(site["id"])
+        # Reproduce the previous schema on this test's temporary database.
+        with closing(sqlite3.connect(self.db.db_path)) as conn, conn:
+            conn.execute("ALTER TABLE food_batches DROP COLUMN sealed")
+            conn.execute("ALTER TABLE food_batches DROP COLUMN contaminated")
+            conn.execute("ALTER TABLE decisions DROP COLUMN recipient_id")
+        self.db.init_db()
+        self.db.init_db()
+        self.assertEqual(self.service.get_batch(batch["id"]), batch)
+        self.assertEqual(self.db.get_charity_recipients_for_prolog()[0]["current_load_kg"], 2.5)
+        self.assertEqual(self.db.get_compost_facilities_for_prolog(), [])
+
+    def test_recipient_rename_preserves_pending_load_and_original_decision(self):
+        batch = self.create_batch()
+        recipient = self.service.list_recipients()[0]
+        self.db.update_recipient(recipient["id"], {"name": "New pantry name"})
+        self.assertEqual(self.service.get_recipient(recipient["id"])["current_assigned_kg"], 2.5)
+        self.assertEqual(self.db.get_charity_recipients_for_prolog()[0]["current_load_kg"], 2.5)
+        updated = self.service.get_batch(batch["id"])
+        self.assertEqual(updated["matched_recipient"], "New pantry name")
+        self.assertEqual(updated["decision_history"][0]["matched_recipient"], recipient["name"])
 
     def test_repeated_fractional_simulation_reaches_zero_at_expiry(self):
         self.create_batch(hours_to_expiry=0.4)

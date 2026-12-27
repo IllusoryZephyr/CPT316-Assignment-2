@@ -120,4 +120,81 @@ test(empty_recipient_list_falls_back_to_discount) :-
     assertion(Priority == 'MEDIUM'),
     assertion(Recipient == 'Campus Discount Corner').
 
+test(current_load_forces_backtracking_to_available_recipient) :-
+    Recipients = [
+        recipient('Already Full Charity', true, true, 10.0, 8.0, []),
+        recipient('Available Charity', true, true, 12.0, 0.0, [])
+    ],
+    decide_action(food(cooked, 4.0, 3.0, 4.0, true, [], 55.0),
+                  Recipients, Action, Priority, Recipient, _Reason),
+    assertion(Action == 'DONATE'),
+    assertion(Priority == 'HIGH'),
+    assertion(Recipient == 'Available Charity').
+
+test(dynamic_compost_facility_capacity_is_respected) :-
+    Facilities = [
+        compost_facility('Full Compost Site', 10.0, 10.0),
+        compost_facility('Available Compost Site', 20.0, 0.0)
+    ],
+    decide_action(
+        food(cooked, 5.0, 3.0, 25.0, true, [], 92.0),
+        [],
+        Facilities,
+        Action,
+        Priority,
+        Recipient,
+        _Reason
+    ),
+    assertion(Action == 'COMPOST'),
+    assertion(Priority == 'HIGH'),
+    assertion(Recipient == 'Available Compost Site').
+
+test(unsafe_compost_without_capacity_is_discarded) :-
+    Facilities = [compost_facility('Full Compost Site', 10.0, 10.0)],
+    decide_action(
+        food(produce, 5.0, 3.0, 25.0, true, [], 80.0),
+        [],
+        Facilities,
+        Action,
+        Priority,
+        Recipient,
+        Reason
+    ),
+    assertion(Action == 'DISCARD'),
+    assertion(Priority == 'HIGH'),
+    assertion(Recipient == 'None'),
+    once(sub_string(Reason, _, _, _, 'No compost facility')).
+
+test(cooked_boundary_temperatures_are_safe) :-
+    assertion(\+ unsafe_food(cooked, 3.0, 5.0)),
+    assertion(\+ unsafe_food(cooked, 3.0, 60.0)),
+    assertion(unsafe_food(cooked, 3.0, 5.01)),
+    assertion(unsafe_food(cooked, 3.0, 59.99)).
+
+test(contamination_precedes_donation_and_compost) :-
+    default_recipients(Recipients),
+    forall(member(Temp, [4.0, 25.0]),
+        decide_action(food(cooked, 4.0, 3.0, Temp, true, [], 1.0, false, true),
+                      Recipients, 'DISCARD', 'HIGH', 'None', _)).
+
+test(sealed_only_excludes_unsafe_food_from_composting) :-
+    default_recipients(Recipients),
+    decide_action(food(dairy, 2.0, 4.0, 4.0, true, [], 100.0, true, false),
+                  Recipients, 'DONATE', 'HIGH', _, _),
+    decide_action(food(dairy, 2.0, 4.0, 4.001, true, [], 0.0, true, false),
+                  Recipients, 'DISCARD', 'HIGH', 'None', _).
+
+test(unsafe_food_cannot_be_forced_into_a_donation, [fail]) :-
+    default_recipients(Recipients),
+    decide_action(food(cooked, 2.0, 0.0, 4.0, true, [], 0.0), Recipients, 'DONATE', _, _, _).
+
+test(explicit_empty_compost_list_disables_fallback) :-
+    decide_action(food(produce, 1.0, -1.0, 4.0, true, [], 80.0), [], [],
+                  'DISCARD', 'HIGH', 'None', _).
+
+test(decimal_capacity_exact_fit_and_overflow) :-
+    Charities = [recipient('A', false, true, 0.3, 0.1, [])],
+    decide_action(food(cooked, 0.2, 6.0, 4.0, true, [], 25.0), Charities, 'DONATE', 'HIGH', 'A', _),
+    decide_action(food(cooked, 0.2001, 6.0, 4.0, true, [], 25.0), Charities, 'DISCOUNT', 'MEDIUM', _, _).
+
 :- end_tests(food_rules).

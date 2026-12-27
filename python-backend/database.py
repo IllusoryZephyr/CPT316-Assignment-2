@@ -7,6 +7,7 @@ import os
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
@@ -14,6 +15,17 @@ from models import DecisionRecord, DecisionResponse, FoodBatch
 
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "food_redistribution.db"
+DESTINATION_TYPES = {"DONATE": "CHARITY", "COMPOST": "COMPOST"}
+
+# Show the current recipient name in inventory. The audit history keeps the
+# exact name returned by Prolog when the decision was made.
+LATEST_BATCHES = """
+    SELECT b.*, d.action, d.priority, COALESCE(r.name, d.matched_recipient) AS matched_recipient,
+           d.reason, d.evaluated_at
+    FROM food_batches b
+    LEFT JOIN decisions d ON d.id = (SELECT MAX(id) FROM decisions WHERE batch_id = b.id)
+    LEFT JOIN recipients r ON r.id = d.recipient_id
+"""
 
 DEFAULT_RECIPIENTS = [
     ("USM Student Food Bank", True, True, 15.0, ["peanuts", "tree_nuts"], "CHARITY"),
@@ -33,6 +45,19 @@ class DuplicateRecipientError(Exception):
     """Raised when inserting or renaming a recipient collides with an existing name."""
 
 
+class WeightSum:
+    """Sum decimal kg values without rounding individual loads for display."""
+
+    def __init__(self) -> None:
+        self.total = Decimal(0)
+
+    def step(self, weight: float) -> None:
+        self.total += Decimal(str(weight))
+
+    def finalize(self) -> float:
+        return float(self.total)
+
+
 class DatabaseManager:
     """Encapsulates all SQLite schema setup, queries, and transactions."""
 
@@ -43,13 +68,17 @@ class DatabaseManager:
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn.create_aggregate("weight_sum", 1, WeightSum)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
         return conn
 
     def init_db(self) -> None:
-        """Create tables if they do not exist and seed default recipients."""
+        """Seed defaults on first use without restoring intentionally deleted sites."""
         with closing(self._connect()) as conn, conn:
+            new_recipients = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recipients'"
+            ).fetchone() is None
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS food_batches (
@@ -60,6 +89,8 @@ class DatabaseManager:
                     hours_to_expiry REAL NOT NULL,
                     storage_temp_c REAL NOT NULL,
                     halal INTEGER NOT NULL,
+                    sealed INTEGER NOT NULL DEFAULT 0,
+                    contaminated INTEGER NOT NULL DEFAULT 0,
                     allergens_json TEXT NOT NULL DEFAULT '[]',
                     donor_name TEXT NOT NULL,
                     risk_score REAL NOT NULL,
@@ -74,10 +105,12 @@ class DatabaseManager:
                     action TEXT NOT NULL,
                     priority TEXT NOT NULL,
                     matched_recipient TEXT NOT NULL,
+                    recipient_id INTEGER REFERENCES recipients(id) ON DELETE SET NULL,
                     reason TEXT NOT NULL,
                     evaluated_at TEXT NOT NULL,
                     FOREIGN KEY (batch_id) REFERENCES food_batches(id) ON DELETE CASCADE
                 );
+                CREATE INDEX IF NOT EXISTS decisions_by_batch ON decisions(batch_id, id);
 
                 CREATE TABLE IF NOT EXISTS recipients (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,7 +123,29 @@ class DatabaseManager:
                 );
                 """
             )
-        self.seed_recipients()
+            # Add the flags and backfill recipient IDs in one transaction on older databases.
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(food_batches)")}
+            if "sealed" not in columns:
+                conn.execute("ALTER TABLE food_batches ADD COLUMN sealed INTEGER NOT NULL DEFAULT 0")
+            if "contaminated" not in columns:
+                conn.execute("ALTER TABLE food_batches ADD COLUMN contaminated INTEGER NOT NULL DEFAULT 0")
+            decision_columns = {row["name"] for row in conn.execute("PRAGMA table_info(decisions)")}
+            if "recipient_id" not in decision_columns:
+                conn.execute(
+                    "ALTER TABLE decisions ADD COLUMN recipient_id INTEGER REFERENCES recipients(id) ON DELETE SET NULL"
+                )
+                for action, recipient_type in DESTINATION_TYPES.items():
+                    conn.execute(
+                        """
+                        UPDATE decisions SET recipient_id = (
+                            SELECT id FROM recipients WHERE name = decisions.matched_recipient AND recipient_type = ?
+                        ) WHERE action = ?
+                        """,
+                        (recipient_type, action),
+                    )
+        if new_recipients:
+            self.seed_recipients()
 
     def seed_recipients(self) -> None:
         """Insert default recipients/facilities idempotently."""
@@ -129,8 +184,8 @@ class DatabaseManager:
             """
             INSERT INTO food_batches
                 (item_name, category, weight_kg, hours_to_expiry, storage_temp_c,
-                 halal, allergens_json, donor_name, risk_score, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 halal, sealed, contaminated, allergens_json, donor_name, risk_score, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 batch.item_name,
@@ -139,6 +194,8 @@ class DatabaseManager:
                 batch.hours_to_expiry,
                 batch.storage_temp_c,
                 int(batch.halal),
+                int(batch.sealed),
+                int(batch.contaminated),
                 json.dumps(batch.allergens),
                 batch.donor_name,
                 batch.calculate_risk_score(),
@@ -159,8 +216,8 @@ class DatabaseManager:
         cur = conn.execute(
             """
             INSERT INTO decisions
-                (batch_id, action, priority, matched_recipient, reason, evaluated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (batch_id, action, priority, matched_recipient, reason, evaluated_at, recipient_id)
+            VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM recipients WHERE name = ? AND recipient_type = ?))
             """,
             (
                 d["batch_id"],
@@ -169,6 +226,8 @@ class DatabaseManager:
                 d["matched_recipient"],
                 d["reason"],
                 d["evaluated_at"],
+                d["matched_recipient"],
+                DESTINATION_TYPES.get(d["action"]),
             ),
         )
         return int(cur.lastrowid)
@@ -176,6 +235,8 @@ class DatabaseManager:
     def insert_evaluated_batch(self, batch: FoodBatch, decision: DecisionResponse) -> int:
         with closing(self._connect()) as conn, conn:
             batch_id = self._insert_batch_with_decision(conn, batch, decision)
+            if batch.status == "PENDING":
+                self._check_capacity(conn, {(decision.action, decision.matched_recipient)})
         batch.batch_id = batch_id
         return batch_id
 
@@ -190,7 +251,11 @@ class DatabaseManager:
         """Replace the demo batches and their decisions as a single transaction."""
         with closing(self._connect()) as conn, conn:
             self._clear_batch_data(conn)
-            return [self._insert_batch_with_decision(conn, batch, decision) for batch, decision in batches]
+            ids = [self._insert_batch_with_decision(conn, batch, decision) for batch, decision in batches]
+            self._check_capacity(conn, {
+                (d.action, d.matched_recipient) for batch, d in batches if batch.status == "PENDING"
+            })
+            return ids
 
     @staticmethod
     def _row_to_batch_dict(row: sqlite3.Row, *, for_display: bool = True) -> dict:
@@ -202,6 +267,8 @@ class DatabaseManager:
             "hours_to_expiry": float(row["hours_to_expiry"]),
             "storage_temp_c": float(row["storage_temp_c"]),
             "halal": bool(row["halal"]),
+            "sealed": bool(row["sealed"]),
+            "contaminated": bool(row["contaminated"]),
             "allergens": json.loads(row["allergens_json"]),
             "donor_name": row["donor_name"],
             "risk_score": float(row["risk_score"]),
@@ -222,23 +289,7 @@ class DatabaseManager:
     def get_all_batches_with_latest_decision(
         self, status: Optional[str] = None, *, for_display: bool = True
     ) -> list[dict]:
-        query = """
-            SELECT
-                b.*,
-                d.action,
-                d.priority,
-                d.matched_recipient,
-                d.reason,
-                d.evaluated_at
-            FROM food_batches b
-            LEFT JOIN decisions d
-                ON d.id = (
-                    SELECT d2.id FROM decisions d2
-                    WHERE d2.batch_id = b.id
-                    ORDER BY d2.id DESC
-                    LIMIT 1
-                )
-        """
+        query = LATEST_BATCHES
         params: tuple = ()
         if status:
             query += " WHERE b.status = ?"
@@ -251,27 +302,7 @@ class DatabaseManager:
 
     def get_batch_by_id(self, batch_id: int, *, for_display: bool = True) -> Optional[dict]:
         with closing(self._connect()) as conn:
-            row = conn.execute(
-                """
-                SELECT
-                    b.*,
-                    d.action,
-                    d.priority,
-                    d.matched_recipient,
-                    d.reason,
-                    d.evaluated_at
-                FROM food_batches b
-                LEFT JOIN decisions d
-                    ON d.id = (
-                        SELECT d2.id FROM decisions d2
-                        WHERE d2.batch_id = b.id
-                        ORDER BY d2.id DESC
-                        LIMIT 1
-                    )
-                WHERE b.id = ?
-                """,
-                (batch_id,),
-            ).fetchone()
+            row = conn.execute(LATEST_BATCHES + " WHERE b.id = ?", (batch_id,)).fetchone()
             if row is None:
                 return None
             result = self._row_to_batch_dict(row, for_display=for_display)
@@ -285,22 +316,7 @@ class DatabaseManager:
     def get_expiring_batches(self, within_hours: float = 4.0) -> list[dict]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
-                """
-                SELECT
-                    b.*,
-                    d.action,
-                    d.priority,
-                    d.matched_recipient,
-                    d.reason,
-                    d.evaluated_at
-                FROM food_batches b
-                LEFT JOIN decisions d
-                    ON d.id = (
-                        SELECT d2.id FROM decisions d2
-                        WHERE d2.batch_id = b.id
-                        ORDER BY d2.id DESC
-                        LIMIT 1
-                    )
+                LATEST_BATCHES + """
                 WHERE b.status = 'PENDING'
                   AND (b.hours_to_expiry <= ? OR d.priority = 'HIGH')
                 ORDER BY b.hours_to_expiry ASC, b.id DESC
@@ -316,6 +332,17 @@ class DatabaseManager:
                 "UPDATE food_batches SET status = ?, updated_at = ? WHERE id = ?",
                 (status.strip().upper(), now, batch_id),
             )
+            if cur.rowcount and status.strip().upper() == "PENDING":
+                latest = conn.execute(
+                    """
+                    SELECT d.action, r.name AS matched_recipient
+                    FROM decisions d LEFT JOIN recipients r ON r.id = d.recipient_id
+                    WHERE d.batch_id = ? ORDER BY d.id DESC LIMIT 1
+                    """,
+                    (batch_id,),
+                ).fetchone()
+                if latest:
+                    self._check_capacity(conn, {(latest["action"], latest["matched_recipient"])})
             return cur.rowcount > 0
 
     def update_batch_expiry_and_risk(
@@ -364,6 +391,9 @@ class DatabaseManager:
                 if updated.rowcount != 1:
                     raise BatchChangedError(f"Food batch #{batch_id} changed during evaluation. Please retry.")
                 self._insert_decision(conn, DecisionRecord(batch_id=batch_id, **decision.model_dump()))
+            self._check_capacity(conn, {
+                (d.action, d.matched_recipient) for batch, _, d in evaluations if batch.status == "PENDING"
+            })
 
     def get_waste_summary(self) -> dict:
         actions = ("DONATE", "DISCOUNT", "COMPOST", "DISCARD")
@@ -423,104 +453,102 @@ class DatabaseManager:
             "breakdown": list(by_action.values()),
         }
 
+    @staticmethod
+    def _recipient_rows(
+        conn: sqlite3.Connection, *, recipient_id: Optional[int] = None,
+        exclude_batch_id: Optional[int] = None, include_load: bool = True,
+    ) -> list[sqlite3.Row]:
+        """Use one snapshot for the dashboard, charities and compost facilities."""
+        return conn.execute(
+            """
+            WITH pending AS (
+                SELECT d.recipient_id, d.action, weight_sum(b.weight_kg) AS load_kg
+                FROM food_batches b
+                JOIN decisions d ON d.id = (
+                    SELECT MAX(id) FROM decisions WHERE batch_id = b.id
+                )
+                WHERE ? AND b.status = 'PENDING' AND b.id IS NOT ?
+                  AND d.recipient_id IS NOT NULL
+                GROUP BY d.recipient_id, d.action
+            )
+            SELECT r.*, COALESCE(p.load_kg, 0.0) AS current_load_kg
+            FROM recipients r
+            LEFT JOIN pending p ON p.recipient_id = r.id
+                AND p.action = CASE r.recipient_type
+                    WHEN 'CHARITY' THEN 'DONATE' WHEN 'COMPOST' THEN 'COMPOST' END
+            WHERE (? IS NULL OR r.id = ?)
+            ORDER BY r.id
+            """,
+            (include_load, exclude_batch_id, recipient_id, recipient_id),
+        ).fetchall()
+
+    def _check_capacity(self, conn: sqlite3.Connection, assignments: set[tuple[str, str]]) -> None:
+        """Reject stale Prolog matches before committing a concurrent write."""
+        targets = {
+            (DESTINATION_TYPES[action], name) for action, name in assignments if action in DESTINATION_TYPES
+        }
+        if not targets:
+            return
+        available = {
+            (row["recipient_type"], row["name"]) for row in self._recipient_rows(conn)
+            if row["current_load_kg"] <= row["max_capacity_kg"]
+        }
+        if not targets.issubset(available):
+            raise BatchChangedError("Recipient availability changed during evaluation. Please retry.")
+
+    @staticmethod
+    def _recipient_for_display(row: sqlite3.Row) -> dict:
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "needs_halal": bool(row["needs_halal"]),
+            "has_cold_storage": bool(row["has_cold_storage"]),
+            "max_capacity_kg": row["max_capacity_kg"],
+            "blocked_allergens": json.loads(row["blocked_allergens_json"]),
+            "recipient_type": row["recipient_type"],
+            "current_assigned_kg": round(row["current_load_kg"], 2),
+        }
+
     def get_recipients_with_load(self) -> list[dict]:
         with closing(self._connect()) as conn:
-            rows = conn.execute(
-                """
-                SELECT
-                    r.*,
-                    COALESCE(SUM(
-                        CASE WHEN b.status = 'PENDING' AND d.matched_recipient = r.name
-                        THEN b.weight_kg ELSE 0 END
-                    ), 0.0) AS current_assigned_kg
-                FROM recipients r
-                LEFT JOIN decisions d
-                    ON d.matched_recipient = r.name
-                    AND d.id = (
-                        SELECT d2.id FROM decisions d2
-                        WHERE d2.batch_id = d.batch_id
-                        ORDER BY d2.id DESC
-                        LIMIT 1
-                    )
-                LEFT JOIN food_batches b ON b.id = d.batch_id
-                GROUP BY r.id
-                ORDER BY r.id ASC
-                """
-            ).fetchall()
-
-            return [
-                {
-                    "id": row["id"],
-                    "name": row["name"],
-                    "needs_halal": bool(row["needs_halal"]),
-                    "has_cold_storage": bool(row["has_cold_storage"]),
-                    "max_capacity_kg": float(row["max_capacity_kg"]),
-                    "blocked_allergens": json.loads(row["blocked_allergens_json"]),
-                    "recipient_type": row["recipient_type"],
-                    "current_assigned_kg": round(float(row["current_assigned_kg"]), 2),
-                }
-                for row in rows
-            ]
+            return [self._recipient_for_display(row) for row in self._recipient_rows(conn)]
 
     def get_recipient_by_id(self, recipient_id: int) -> Optional[dict]:
         with closing(self._connect()) as conn:
-            row = conn.execute(
-                """
-                SELECT
-                    r.*,
-                    COALESCE(SUM(
-                        CASE WHEN b.status = 'PENDING' AND d.matched_recipient = r.name
-                        THEN b.weight_kg ELSE 0 END
-                    ), 0.0) AS current_assigned_kg
-                FROM recipients r
-                LEFT JOIN decisions d
-                    ON d.matched_recipient = r.name
-                    AND d.id = (
-                        SELECT d2.id FROM decisions d2
-                        WHERE d2.batch_id = d.batch_id
-                        ORDER BY d2.id DESC
-                        LIMIT 1
-                    )
-                LEFT JOIN food_batches b ON b.id = d.batch_id
-                WHERE r.id = ?
-                GROUP BY r.id
-                """,
-                (recipient_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            return {
-                "id": row["id"],
-                "name": row["name"],
-                "needs_halal": bool(row["needs_halal"]),
-                "has_cold_storage": bool(row["has_cold_storage"]),
-                "max_capacity_kg": float(row["max_capacity_kg"]),
-                "blocked_allergens": json.loads(row["blocked_allergens_json"]),
-                "recipient_type": row["recipient_type"],
-                "current_assigned_kg": round(float(row["current_assigned_kg"]), 2),
-            }
+            rows = self._recipient_rows(conn, recipient_id=recipient_id)
+            return self._recipient_for_display(rows[0]) if rows else None
 
-    def get_charity_recipients_for_prolog(self) -> list[dict]:
-        """Return human-donation charities (excluding COMPOST facilities) for Prolog."""
+    def get_recipients_for_prolog(
+        self, *, exclude_batch_id: Optional[int] = None, include_load: bool = True,
+    ) -> tuple[list[dict], list[dict]]:
+        """Return unrounded capacity data in the configured matching order."""
         with closing(self._connect()) as conn:
-            rows = conn.execute(
-                """
-                SELECT name, needs_halal, has_cold_storage, max_capacity_kg, blocked_allergens_json
-                FROM recipients
-                WHERE recipient_type = 'CHARITY'
-                ORDER BY id ASC
-                """
-            ).fetchall()
-            return [
-                {
-                    "name": row["name"],
+            rows = self._recipient_rows(
+                conn, exclude_batch_id=exclude_batch_id, include_load=include_load,
+            )
+        charities, facilities = [], []
+        for row in rows:
+            capacity = {
+                "name": row["name"],
+                "max_capacity_kg": row["max_capacity_kg"],
+                "current_load_kg": row["current_load_kg"],
+            }
+            if row["recipient_type"] == "CHARITY":
+                charities.append({
+                    **capacity,
                     "needs_halal": bool(row["needs_halal"]),
                     "has_cold_storage": bool(row["has_cold_storage"]),
-                    "max_capacity_kg": float(row["max_capacity_kg"]),
                     "blocked_allergens": json.loads(row["blocked_allergens_json"]),
-                }
-                for row in rows
-            ]
+                })
+            elif row["recipient_type"] == "COMPOST":
+                facilities.append(capacity)
+        return charities, facilities
+
+    def get_charity_recipients_for_prolog(self) -> list[dict]:
+        return self.get_recipients_for_prolog()[0]
+
+    def get_compost_facilities_for_prolog(self) -> list[dict]:
+        return self.get_recipients_for_prolog()[1]
 
     def insert_recipient(
         self,

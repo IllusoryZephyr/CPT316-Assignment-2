@@ -29,9 +29,10 @@ A multi-paradigm campus surplus-food redistribution platform built with **3 prog
 ├── README.md                       # 1-minute startup guide and demo walkthrough
 ├── prolog-engine/                  # Member 2: Logic / Declarative Prolog
 │   ├── recipients.pl               # Charity/compost facts & safety thresholds
-│   ├── rules.pl                    # unsafe_food/3, compostable/1, eligible_recipient/5, decide_action/5
+│   ├── rules.pl                    # unsafe_food/3, compostable/1, eligible_recipient/6, decide_action/6 and /7
 │   ├── server.pl                   # HTTP/JSON server on port 8080
-│   └── tests.pl                    # plunit test suite (11 test cases)
+│   ├── tests.pl                    # plunit rule tests
+│   └── server_tests.pl             # /evaluate contract validation tests
 ├── python-backend/                 # Member 3: Object-Oriented Python + SQLite
 │   ├── requirements.txt
 │   ├── models.py                   # FoodBatch ABC, subclasses, Recipient, DecisionRecord, Pydantic
@@ -40,11 +41,12 @@ A multi-paradigm campus surplus-food redistribution platform built with **3 prog
 │   ├── main.py                     # FastAPI REST endpoints on port 8000
 │   └── seed.py                     # Seeds 10 realistic demo food batches
 ├── node-red/                       # Member 1: Event-Driven JS + Dashboard 2.0
-│   ├── flows.json                  # 4 flows + 3-tab Dashboard 2.0 UI
+│   ├── flows.json                  # Batch entry, inventory, alerts, charts and recipient management
 │   ├── package.json
 │   └── README.md
 └── tests/                          # Member 4: Integration & QA
-    ├── test_e2e.py                 # Automated 8-scenario end-to-end test suite
+    ├── test_backend_regressions.py # Database and service regression tests
+    ├── test_e2e.py                 # 12 scenarios with a live Prolog server
     └── postman_collection.json     # Postman v2.1 collection
 ```
 
@@ -56,6 +58,15 @@ A multi-paradigm campus surplus-food redistribution platform built with **3 prog
 - **Python** 3.11+ (`pip install -r python-backend/requirements.txt`)
 - **Node.js (LTS)** + **Node-RED** + `@flowfuse/node-red-dashboard`
 
+On Windows, open a new terminal after installing SWI-Prolog and run `swipl --version`.
+The startup script also checks the Scoop installation in your user profile.
+To create the Python environment used by `start.ps1`, run these commands once from the repository root.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r python-backend\requirements.txt
+```
+
 ---
 
 ## Quick Start (1 Command on Windows)
@@ -65,7 +76,7 @@ Start all three services (SWI-Prolog `:8080`, FastAPI `:8000`, Node-RED `:1880`)
 .\start.ps1
 ```
 Optional flag:
-- `.\start.ps1 -Seed` — starts everything and seeds the 10 demo food batches.
+- `.\start.ps1 -Seed` replaces existing batches and decision history with 10 demo batches.
 
 Stop all three services with one command:
 ```powershell
@@ -107,15 +118,38 @@ python python-backend/seed.py
 
 ---
 
-## Running Automated Tests
+## Member 2 · How matching works
 
-1. **SWI-Prolog Unit Tests (11 cases):**
-   ```bash
-   swipl -s prolog-engine/tests.pl -g run_tests -t halt
-   ```
+The Prolog engine applies the project's example thresholds in [recipients.pl](prolog-engine/recipients.pl).
+Reported contamination always leads to `DISCARD`. If a batch fails the expiry or temperature check,
+the engine looks for a compost facility with enough space. Unsafe sealed or packaged items and
+items with no suitable compost site go to `DISCARD`.
 
-2. **End-to-End Integration Suite (8 QA scenarios):**
-   Ensure Terminal 1 (SWI-Prolog) and Terminal 2 (FastAPI) are running, then run:
-   ```bash
-   python tests/test_e2e.py
-   ```
+For an urgent batch that passes those checks, `eligible_recipient/6` uses `member/2` to try
+charities in database order. A failed constraint causes Prolog to try the next candidate.
+For example, the food bank blocks peanuts, so the Nasi Lemak example in [contract.md](contract.md)
+goes to Penang Soup Kitchen if it has space. If no charity qualifies, the batch gets a medium-priority
+discount. Longer-lived batches get a low-priority discount.
+
+The constraints are separate from the search through recipients. Adding a charity requires a database
+row, and changing a temperature threshold requires one fact. The first eligible match wins, so the
+order of recipients can affect how often each receives food. The thresholds are for coursework only.
+
+## Running automated tests
+
+From the repository root in PowerShell, run the Prolog and Python suites without starting any services.
+
+```powershell
+swipl -l prolog-engine/tests.pl -l prolog-engine/server_tests.pl -g run_tests -t halt
+.\.venv\Scripts\python.exe -m pytest -q tests/test_backend_regressions.py
+```
+
+For integration testing, start `swipl prolog-engine/server.pl` in one terminal. Run the following in a
+second terminal. It uses the real rule server, an in-process FastAPI app and a temporary SQLite database.
+
+```powershell
+.\.venv\Scripts\python.exe tests/test_e2e.py --isolated
+```
+
+Omitting `--isolated` tests the running FastAPI server on port 8000. This mode writes records and
+advances simulated time. Use a fresh test database because existing assignments consume capacity.
