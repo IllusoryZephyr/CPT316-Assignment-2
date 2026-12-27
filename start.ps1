@@ -4,6 +4,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Windows PowerShell's Start-Process cannot copy an environment containing
+# both PATH and Path. Keep the active virtual environment first, then add
+# any missing directories from the other spelling. Only repair this process.
+$processEnv = [Environment]::GetEnvironmentVariables('Process')
+$pathKeys = @($processEnv.Keys | Where-Object { $_ -ieq 'Path' })
+if ($pathKeys.Count -gt 1) {
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $paths = @($env:Path) + @($pathKeys | ForEach-Object { $processEnv[$_] })
+    $mergedPath = ($paths -split ';' | Where-Object { $_ -and $seen.Add($_) }) -join ';'
+    if (-not $mergedPath) { throw "The process PATH is empty." }
+    foreach ($key in $pathKeys) {
+        [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+    }
+    [Environment]::SetEnvironmentVariable('Path', $mergedPath, 'Process')
+}
+
 $Root = $PSScriptRoot
 $LogDir = Join-Path $Root ".logs"
 $PidFile = Join-Path $Root ".pids.json"
@@ -116,10 +132,14 @@ if (Test-PortListening -Port 8000) {
 }
 
 # 3. Node-RED Dashboard 2.0 (Port 1880)
+$localNodeRedDir = Join-Path $Root ".node-red"
+$localNodeRed = Join-Path $localNodeRedDir "node_modules\node-red\red.js"
 $nodeRedPath = $null
 $nrCmd = Get-Command node-red.cmd -ErrorAction SilentlyContinue
 if (-not $nrCmd) { $nrCmd = Get-Command node-red -ErrorAction SilentlyContinue }
-if ($nrCmd) {
+if (Test-Path -LiteralPath $localNodeRed) {
+    $nodeRedPath = $localNodeRed
+} elseif ($nrCmd) {
     $nodeRedPath = $nrCmd.Source
 } else {
     $npmNr = Join-Path $env:APPDATA "npm\node-red.cmd"
@@ -128,16 +148,22 @@ if ($nrCmd) {
 
 $nodeRedActive = $false
 if (-not $nodeRedPath) {
-    Write-Host "[WARN] Node-RED not found on PATH. Install with: npm install -g --unsafe-perm node-red" -ForegroundColor Yellow
+    Write-Host "[WARN] Node-RED is missing. Run npm.cmd install --prefix .\.node-red node-red@4 @flowfuse/node-red-dashboard@1" -ForegroundColor Yellow
 } elseif (Test-PortListening -Port 1880) {
     Write-Host "[SKIP] Node-RED already listening on port 1880." -ForegroundColor Yellow
     $nodeRedActive = $true
 } else {
     $flowsFile = Join-Path $Root "node-red\flows.json"
-    $nrCmdLine = '""' + $nodeRedPath + '" "' + $flowsFile + '""'
+    if ($nodeRedPath -eq $localNodeRed) {
+        $nrExe = (Get-Command node.exe -ErrorAction Stop).Source
+        $nrArgs = '"{0}" --userDir "{1}" "{2}"' -f $localNodeRed, $localNodeRedDir, $flowsFile
+    } else {
+        $nrExe = "cmd.exe"
+        $nrArgs = '/d /c ""{0}" "{1}""' -f $nodeRedPath, $flowsFile
+    }
     Write-Host "[START] Starting Node-RED (port 1880) with node-red\flows.json..."
-    $nrProc = Start-Process -FilePath "cmd.exe" `
-        -ArgumentList "/c", $nrCmdLine `
+    $nrProc = Start-Process -FilePath $nrExe `
+        -ArgumentList $nrArgs `
         -WorkingDirectory $Root `
         -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $LogDir "nodered.out.log") `
